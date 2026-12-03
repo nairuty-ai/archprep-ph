@@ -553,9 +553,47 @@ select pg_temp.check('every change is audited with the actor email',
   and (select count(*) from audit_log where action='course_published')=2);
 select pg_temp.check('clients cannot call the admin functions',
   not has_function_privilege('authenticated','public.admin_course_save(uuid,uuid,jsonb)','execute')
-  and not has_function_privilege('anon','public.admin_courses_list()','execute')
-  and has_function_privilege('authenticated','public.am_i_admin()','execute'));
+  and not has_function_privilege('anon','public.admin_courses_list()','execute'));
 
+
+-- ---------------------------------------------------------------------------
+-- Admin team (0030)
+-- ---------------------------------------------------------------------------
+update public.admins set role = 'owner', must_change = false, password_set_at = now() where email = 'rehinaneel@gmail.com';
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-000000000009';
+  b uuid := '10000000-0000-0000-0000-000000000002';
+  g jsonb;
+begin
+  perform pg_temp.check('team. only the owner can manage',
+    pg_temp.try(format('select public.admin_team_prepare(%L, ''x@y.ph'', true)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_team_list(%L)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_team_remove(%L, ''rehinaneel@gmail.com'')', b)) = 'OWNER_ONLY');
+  perform public.admin_team_prepare(o, ' BEN@test.ph ', true);
+  g := public.admin_gate(b);
+  perform pg_temp.check('team. added admin is not ready before a password', g->>'ready' = 'false' and g->>'must_change' = 'true');
+  perform public.admin_team_activate(o, 'ben@test.ph');
+  g := public.admin_gate(b);
+  perform pg_temp.check('team. temporary password must be changed', g->>'ready' = 'true' and g->>'must_change' = 'true' and g->>'role' = 'admin');
+  perform public.admin_password_changed(b, null);
+  perform pg_temp.check('team. own password clears it', public.admin_gate(b)->>'must_change' = 'false');
+  perform pg_temp.check('team. an admin still cannot manage', pg_temp.try(format('select public.admin_team_list(%L)', b)) = 'OWNER_ONLY');
+  perform pg_temp.check('team. owner is protected, duplicates refused',
+    pg_temp.try(format('select public.admin_team_remove(%L, ''rehinaneel@gmail.com'')', o)) = 'OWNER_PROTECTED'
+    and pg_temp.try(format('select public.admin_team_prepare(%L, ''rehinaneel@gmail.com'', false)', o)) = 'OWNER_PROTECTED'
+    and pg_temp.try(format('select public.admin_team_prepare(%L, ''ben@test.ph'', true)', o)) = 'ALREADY_ADMIN'
+    and pg_temp.try(format('select public.admin_team_prepare(%L, ''nope'', true)', o)) = 'EMAIL_INVALID'
+    and pg_temp.try('insert into public.admins (email, role) values (''two@test.ph'', ''owner'')') like '%admins_one_owner_key%');
+  perform public.admin_team_prepare(o, 'ben@test.ph', false);
+  perform pg_temp.check('team. reset blocks until the new password is set', public.admin_gate(b)->>'ready' = 'false');
+  perform public.admin_team_remove(o, 'ben@test.ph');
+  perform pg_temp.check('team. removed admin is out and it is audited', public.admin_gate(b)->>'admin' = 'false' and not public.is_admin(b)
+    and (select count(*) from public.audit_log where target = 'ben@test.ph' and action like 'admin_%') = 4);
+  perform pg_temp.check('team. clients cannot call these',
+    not has_function_privilege('authenticated', 'public.admin_gate(uuid)', 'execute')
+    and not has_function_privilege('authenticated', 'public.admin_team_remove(uuid,text)', 'execute'));
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- Security spot checks

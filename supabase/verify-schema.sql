@@ -235,7 +235,7 @@ select pg_temp.chk('G. writes', 'client INSERT/UPDATE/DELETE/TRUNCATE anywhere',
 -- H. Routine EXECUTE
 -- ---------------------------------------------------------------------------
 select pg_temp.chk('H. routines', 'routines executable by anon/authenticated',
-  'am_i_admin,cheat_sheet_full,cheat_sheet_public,leaderboard',
+  'cheat_sheet_full,cheat_sheet_public,leaderboard',
   (select coalesce(string_agg(distinct p.proname, ',' order by p.proname), '(none)')
      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public'

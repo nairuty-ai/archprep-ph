@@ -35,7 +35,8 @@ import {
 
 import {
   adminCheckRequest,
-  isAdminResult,
+  adminState,
+  signedInWithPassword,
 } from '../supabase/functions/_shared/postgrest.mjs';
 
 const ISSUERS = expectedIssuers({ issuer: jwtIssuer() });
@@ -216,10 +217,10 @@ test('no configured issuer means no token can be verified', async () => {
 // Admin flag read (Requirements 26.4, 26.5, 26.7)
 // ---------------------------------------------------------------------------
 
-test('the admin check asks is_admin about one verified uid', () => {
+test('the admin check asks admin_gate about one verified uid', () => {
   const uid = randomUUID();
   const { url, body } = adminCheckRequest('https://abc.supabase.co/', uid);
-  assert.equal(url, 'https://abc.supabase.co/rest/v1/rpc/is_admin');
+  assert.equal(url, 'https://abc.supabase.co/rest/v1/rpc/admin_gate');
   assert.deepEqual(JSON.parse(body), { p_uid: uid });
 });
 
@@ -229,11 +230,23 @@ test('the admin check refuses anything that is not a verified uuid', () => {
   }
 });
 
-test('only a boolean true grants admin', () => {
-  assert.equal(isAdminResult(true), true);
-  for (const body of [false, null, undefined, 'true', 1, [], [true], {}, { is_admin: true }]) {
-    assert.equal(isAdminResult(body), false, `should not grant admin: ${JSON.stringify(body)}`);
+test('only an explicit, ready admin row grants access', () => {
+  const ok = { admin: true, ready: true, email: 'a@b.ph', role: 'admin', must_change: false };
+  assert.deepEqual(adminState(ok), { email: 'a@b.ph', role: 'admin', mustChange: false });
+  // Unknown must_change counts as still temporary.
+  assert.equal(adminState({ ...ok, must_change: undefined }).mustChange, true);
+  for (const body of [true, null, undefined, 'true', [], [ok], {}, { admin: false }, { ...ok, admin: 'true' },
+    { ...ok, ready: false }, { ...ok, role: 'root' }, { ...ok, email: null }]) {
+    assert.equal(adminState(body), null, JSON.stringify(body));
   }
+});
+
+test('only a password sign-in counts for the portal', () => {
+  assert.equal(signedInWithPassword({ amr: [{ method: 'password', timestamp: 1 }] }), true);
+  for (const amr of [undefined, null, 'password', [], ['x'], [null], [{ method: 'otp' }], [{ method: 'recovery' }], [{ method: 'magiclink' }]]) {
+    assert.equal(signedInWithPassword({ amr }), false);
+  }
+  assert.equal(signedInWithPassword(undefined), false);
 });
 
 test('an is_admin claim in the token is carried but never decides', async () => {
@@ -243,8 +256,8 @@ test('an is_admin claim in the token is carried but never decides', async () => 
 
   // A caller can put anything in a claim, and a correctly signed token proves
   // only who signed it. The gate's decision input is the is_admin() result, which is
-  // the only value isAdminResult() ever sees.
+  // the only value adminState() ever sees.
   assert.equal(verified.claims.is_admin, true, 'the claim rides along');
   assert.equal(verified.uid, sub, 'identity still comes from sub');
-  assert.equal(isAdminResult(false), false, 'the allowlist is what decides');
+  assert.equal(adminState({ admin: false }), null, 'the allowlist is what decides');
 });

@@ -9,7 +9,7 @@
  *              ctx = { session, user, profile, settings, balance }
  */
 
-import { supabase, getSettings, getProfile, getBalance, amIAdmin } from './core.js';
+import { supabase, getSettings, getProfile, getBalance } from './core.js';
 import { captureRef } from '../referral.js';
 import './motion.js';
 
@@ -54,20 +54,6 @@ export async function mountShell({ active = chrome.active, requireAuth = false, 
 
   chrome.saveCache({ profile, balance, settings });
   if (drawChrome) chrome.draw(active, { user, profile, balance, settings });
-
-  // Admins get a link to the portal. Not awaited, so pages never wait for it.
-  if (user && drawChrome) {
-    amIAdmin().then((yes) => {
-      const who = yes && document.querySelector('.menu-list .who');
-      if (!who) return;
-      const li = document.createElement('li');
-      const a = document.createElement('a');
-      a.href = '/admin.html';
-      a.textContent = 'Admin portal';
-      li.append(a);
-      who.after(li);
-    }).catch(() => {});
-  }
 
   supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_OUT' && requireAuth) location.href = 'login.html?reason=ended';

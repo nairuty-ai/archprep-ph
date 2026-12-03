@@ -12,6 +12,10 @@
   <link rel="stylesheet" href="css/app.css" />
   <link rel="stylesheet" href="css/admin.css" />
   <script src="config.js"></script>
+  <script>
+    // Read before the Supabase client clears the "forgot password" link.
+    window.ADMIN_RECOVERY = /[#&](type=recovery|error_code=)/.test(location.hash);
+  </script>
 </head>
 <body class="adm">
   <header class="adm-top">

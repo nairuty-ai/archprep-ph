@@ -30,7 +30,7 @@ export function showError(err) {
   document.querySelector('.adm-alert')?.remove();
   const box = el('div', { class: 'banner banner--danger adm-alert', attrs: { role: 'alert', tabindex: '-1' }, style: 'margin-bottom:16px' },
     el('strong', { text: err.message || 'Something went wrong. Please try again.' }),
-    err.reason === 'auth_required' && el('span', {}, ' ', el('a', { href: 'login.html?next=admin.html', text: 'Log in again' })));
+    err.reason === 'auth_required' && el('span', {}, ' ', el('a', { href: 'admin', text: 'Log in again', on: { click: () => { dirty = false; } } })));
   document.getElementById('main').prepend(box);
   box.focus();
   box.scrollIntoView({ block: 'center' });

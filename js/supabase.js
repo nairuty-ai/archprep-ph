@@ -17,6 +17,10 @@ if (!window.APP_CONFIG?.SUPABASE_URL || !window.APP_CONFIG?.SUPABASE_ANON_KEY) {
 // BACKEND_RULES.md §3: never remember the user. The session lives in
 // sessionStorage, so it survives moving between pages in one tab and is gone
 // when the browser (or tab) closes; every new visit needs a new email code.
+// The admin portal has its own login, separate from the student one in the
+// same tab.
+const STORAGE_KEY = /\/admin(\.html)?$/.test(location.pathname) ? 'arkiprep-admin-session' : 'arkiprep-session';
+
 export const supabase = createClient(
   window.APP_CONFIG.SUPABASE_URL,
   window.APP_CONFIG.SUPABASE_ANON_KEY,
@@ -30,7 +34,7 @@ export const supabase = createClient(
       // new tab, which has its own sessionStorage (PKCE would lose its verifier).
       detectSessionInUrl:   true,
       flowType:             'implicit',
-      storageKey:           'arkiprep-session',
+      storageKey:           STORAGE_KEY,
     },
   },
 );

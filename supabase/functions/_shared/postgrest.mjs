@@ -1,8 +1,8 @@
 /* supabase/functions/_shared/postgrest.mjs — the service-role call the admin
  * gate performs, expressed as pure functions.
  *
- * admin.ts needs one answer: is this verified uid on the `admins` allowlist?
- * The SQL function `public.is_admin(p_uid)` (0015, service role only) decides.
+ * admin.ts needs one answer: what may this verified uid do? The SQL
+ * function `public.admin_gate(p_uid)` (0030, service role only) decides.
  * Building the request and reading the response are pure, so they live here and
  * are unit-tested under `node --test` (tests/auth-gate.test.mjs). admin.ts keeps
  * only the `fetch`.
@@ -12,7 +12,7 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The `is_admin` RPC for one uid. The uid must already be verified: it comes
+ * The `admin_gate` RPC for one uid. The uid must already be verified: it comes
  * from `requireUser`, and anything else is a programming error here rather than
  * a request the caller could shape.
  *
@@ -28,18 +28,28 @@ export function adminCheckRequest(supabaseUrl, uid) {
     throw new TypeError('adminCheckRequest requires a verified uuid');
   }
   const base = supabaseUrl.trim().replace(/\/+$/, '');
-  return { url: `${base}/rest/v1/rpc/is_admin`, body: JSON.stringify({ p_uid: uid }) };
+  return { url: `${base}/rest/v1/rpc/admin_gate`, body: JSON.stringify({ p_uid: uid }) };
 }
 
 /**
- * Does this RPC body prove the caller is an admin? Only the JSON value `true`;
- * everything else fails closed.
+ * Did this session sign in with a password? The portal does not accept the
+ * student email link, even for an admin's address.
+ * @param {Readonly<Record<string, unknown>>} claims verified token claims
+ */
+export function signedInWithPassword(claims) {
+  return Array.isArray(claims?.amr) && claims.amr.some((m) => m?.method === 'password');
+}
+
+/**
+ * Read the admin_gate answer. Anything but an explicit, usable admin fails closed.
  *
  * @param {unknown} body parsed JSON response body
- * @returns {boolean}
+ * @returns {{ email: string, role: 'owner' | 'admin', mustChange: boolean } | null}
  */
-export function isAdminResult(body) {
-  return body === true;
+export function adminState(body) {
+  if (typeof body !== 'object' || body === null || body.admin !== true || body.ready !== true) return null;
+  if (typeof body.email !== 'string' || (body.role !== 'owner' && body.role !== 'admin')) return null;
+  return { email: body.email, role: body.role, mustChange: body.must_change !== false };
 }
 
 /* -------------------------------------------------------------------------- */

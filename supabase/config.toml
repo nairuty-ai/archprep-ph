@@ -122,3 +122,6 @@ verify_jwt = true
 
 [functions.admin-courses]
 verify_jwt = true
+
+[functions.admin-team]
+verify_jwt = true

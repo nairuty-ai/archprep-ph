@@ -64,3 +64,4 @@
   .adm-two { grid-template-columns: 1fr; }
   .adm-nav a { padding: 14px 11px; }
 }
+.adm-login { width: min(440px, 100%); margin: 24px auto; }

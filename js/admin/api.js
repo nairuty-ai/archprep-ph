@@ -39,6 +39,17 @@ const MESSAGES = {
   LAST_QUESTION: 'A published course needs at least one question. Add another one first, or unpublish the course.',
   IMPORT_EMPTY: 'No questions were found in that file.',
   IMPORT_TOO_MANY: 'That file has more than 500 questions. Split it into smaller files.',
+  // Admins and passwords
+  OWNER_ONLY: 'Only the head admin can do this.',
+  OWNER_PROTECTED: 'The head admin cannot be changed or removed here.',
+  ALREADY_ADMIN: 'This person is already an admin. Use “New temporary password” in the list.',
+  ADMIN_NOT_FOUND: 'That admin no longer exists. Reload the page.',
+  PASSWORD_LENGTH: 'Use between 10 and 72 characters.',
+  PASSWORD_SAME: 'Choose a different password from the current one.',
+  CURRENT_PASSWORD_WRONG: 'The current password is not right.',
+  PASSWORD_NOT_SET: 'The password could not be saved. Try a longer or different one.',
+  TOO_MANY_TRIES: 'Too many tries. Wait a few minutes and try again.',
+  PASSWORD_CHANGE_REQUIRED: 'Choose your own password first. Reload the page.',
   // Settings
   SETTING_INVALID: 'That setting cannot be changed here.',
   EMAIL_INVALID: 'Enter a valid email address.',
@@ -109,7 +120,14 @@ export const importReason = (reason) => MESSAGES[reason] ?? reason;
 
 export const adminApi = {
   // Who is here
-  me: () => call('admin-users?action=me'),
+  me: () => call('admin-team?action=me'),
+  changePassword: (current, next) => call('admin-team?action=change-password', { method: 'POST', body: { current, next } }),
+
+  // Manage admins (head admin only)
+  team: () => call('admin-team?action=list'),
+  addAdmin: (email, password) => call('admin-team?action=add', { method: 'POST', body: { email, password } }),
+  resetAdmin: (email, password) => call('admin-team?action=reset', { method: 'POST', body: { email, password } }),
+  removeAdmin: (email) => call('admin-team?action=remove', { method: 'POST', body: { email } }),
 
   // Courses
   courses: () => call('admin-courses?action=list'),

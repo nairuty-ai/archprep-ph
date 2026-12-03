@@ -8,7 +8,7 @@
  * Phase 3; this page keeps the same three steps.
  */
 
-import { supabase, el, $, $$, param, callFn, getProfile, setBusy, amIAdmin } from '../core.js';
+import { supabase, el, $, $$, param, callFn, getProfile, setBusy } from '../core.js';
 import { mountShell } from '../shell.js';
 import { currentRef } from '../../referral.js';
 
@@ -46,10 +46,8 @@ function returnTarget() {
   return param('next') || sessionStorage.getItem('login_redirect') || 'my-learning.html';
 }
 
-async function finish() {
-  let to = returnTarget();
-  // With nowhere special to return to, an admin goes to the portal.
-  if (to === 'my-learning.html' && await amIAdmin().catch(() => false)) to = 'admin.html';
+function finish() {
+  const to = returnTarget();
   sessionStorage.removeItem('login_redirect');
   // Only ever return to a page on this site.
   location.href = /^[a-z0-9-]+(\.html)?(\?.*)?$/i.test(to) ? to : 'my-learning.html';

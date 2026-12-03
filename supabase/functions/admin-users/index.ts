@@ -1,6 +1,5 @@
 /* supabase/functions/admin-users/index.ts — who is here (read-only).
  *
- * GET ?action=me   — { is_admin: true } for an admin, 403 for anyone else
  * GET /            — list profiles (paged), each with is_admin
  * GET /?email=...  — find a profile by email (case-insensitive)
  *
@@ -97,10 +96,8 @@ async function adminUsers(req: Request): Promise<Response> {
   await requireAdmin(req);
   const { supabaseUrl, serviceRoleKey } = serviceContext();
   const url = new URL(req.url);
-  const action = url.searchParams.get("action") ?? "";
 
   if (req.method !== "GET") throw new HttpError("validation_failed", "Use GET.");
-  if (action === "me") return json({ is_admin: true });
   return await listProfiles(url.searchParams, supabaseUrl, serviceRoleKey);
 }
 

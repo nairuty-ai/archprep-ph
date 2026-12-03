@@ -23,8 +23,8 @@
  */
 
 import { HttpError, configMissing } from "./http.ts";
-import { requireUser } from "./auth.ts";
-import { adminCheckRequest, isAdminResult } from "./postgrest.mjs";
+import { verifyRequest } from "./auth.ts";
+import { adminCheckRequest, adminState, signedInWithPassword } from "./postgrest.mjs";
 
 /** Ceiling on the profile read, so a stalled database cannot hang the gate. */
 const ADMIN_READ_TIMEOUT_MS = 10_000;
@@ -40,17 +40,17 @@ function env(name: string): string | undefined {
 }
 
 /**
- * Ask `public.is_admin` about one verified uid, with the service role.
+ * Ask `public.admin_gate` about one verified uid, with the service role.
  *
  * The service role is required rather than incidental: `admins`
- * and `is_admin()` are out of reach of client roles. Requirement 26 criterion 6 names the same role for the writes
+ * and `admin_gate()` are out of reach of client roles. Requirement 26 criterion 6 names the same role for the writes
  * that follow.
  *
  * Not exported. The uid it takes is always the output of `requireUser`, and
  * exporting it would create the identity-shaped parameter this design does not
  * want to exist.
  */
-async function readAdminFlag(uid: string): Promise<boolean> {
+async function readAdminState(uid: string) {
   const supabaseUrl = env("SUPABASE_URL");
   if (!supabaseUrl) throw configMissing("SUPABASE_URL");
 
@@ -92,7 +92,7 @@ async function readAdminFlag(uid: string): Promise<boolean> {
     throw new HttpError("internal_error");
   }
 
-  return isAdminResult(body);
+  return adminState(body);
 }
 
 /**
@@ -112,14 +112,36 @@ async function readAdminFlag(uid: string): Promise<boolean> {
  * ```
  */
 export async function requireAdmin(req: Request): Promise<string> {
-  const uid = await requireUser(req);
+  return (await requireAdminAccount(req)).uid;
+}
+
+export interface AdminAccount {
+  readonly uid: string;
+  readonly email: string;
+  readonly role: "owner" | "admin";
+  readonly mustChange: boolean;
+  readonly sessionId: string | null;
+}
+
+/**
+ * Like requireAdmin, with the role. Also refuses a session that did not sign in
+ * with a password, and — unless `allowTemporary` — one still on the temporary
+ * password the head admin gave out.
+ */
+export async function requireAdminAccount(
+  req: Request, { allowTemporary = false }: { allowTemporary?: boolean } = {},
+): Promise<AdminAccount> {
+  const { uid, claims } = await verifyRequest(req);
 
   // Re-read on every call. No cache, by design — see note 1 at the top.
-  const isAdmin = await readAdminFlag(uid);
-  if (!isAdmin) {
+  const state = await readAdminState(uid);
+  if (!state || !signedInWithPassword(claims)) {
     console.warn("admin denied", { uid });
     throw new HttpError("not_admin");
   }
-
-  return uid;
+  if (state.mustChange && !allowTemporary) {
+    throw new HttpError("not_admin", "Choose your own password first.", { reason: "PASSWORD_CHANGE_REQUIRED" });
+  }
+  const sid = claims.session_id;
+  return { uid, ...state, sessionId: typeof sid === "string" ? sid : null };
 }

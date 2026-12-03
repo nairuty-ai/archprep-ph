@@ -74,12 +74,6 @@ export function param(name) {
 const READY = { checkout: false, exam: false, viewer: false };
 export const pageReady = (href) => READY[/^[a-z]+(?=\.html)/.exec(href)?.[0]] ?? true;
 
-/** Is the logged-in user an admin? Only decides whether to show links. */
-export async function amIAdmin() {
-  const { data } = await supabase.rpc('am_i_admin');
-  return data === true;
-}
-
 // ---------------------------------------------------------------------------
 // Product vocabulary (BACKEND_RULES.md §1)
 // ---------------------------------------------------------------------------
