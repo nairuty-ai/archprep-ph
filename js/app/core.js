@@ -50,6 +50,7 @@ export function formatDate(value, opts = { month: 'short', day: 'numeric', year:
 }
 
 export function toast(message, ms = 4000) {
+  document.querySelector('body > .toast')?.remove(); // one at a time
   const t = el('div', { class: 'toast', text: message, attrs: { role: 'status' } });
   document.body.appendChild(t);
   setTimeout(() => t.remove(), ms);
@@ -66,6 +67,17 @@ export function setBusy(btn, on) {
 
 export function param(name) {
   return new URLSearchParams(location.search).get(name);
+}
+
+// Student pages that exist. Until one does, its buttons say "Opening soon"
+// instead of leading to a missing page.
+const READY = { checkout: false, exam: false, viewer: false };
+export const pageReady = (href) => READY[/^[a-z]+(?=\.html)/.exec(href)?.[0]] ?? true;
+
+/** Is the logged-in user an admin? Only decides whether to show links. */
+export async function amIAdmin() {
+  const { data } = await supabase.rpc('am_i_admin');
+  return data === true;
 }
 
 // ---------------------------------------------------------------------------

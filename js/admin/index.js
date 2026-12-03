@@ -1,133 +1,84 @@
-/* js/admin/index.js — admin portal entry point.
- *
- * Checks admin auth, builds the tab bar, and lazy-loads each tab module.
- * URL routing: ?tab=products&quiz_id=xxx
- */
+/* js/admin/index.js — admin portal: login check, navigation, screens. */
+import { el, $, supabase } from '../app/core.js';
+import { adminApi } from './api.js';
+import { button, clearError, isDirty, setDirty, showError } from './util.js';
 
-import { requireAdmin, initNav } from '../auth.js';
-import { $, el } from '../dom.js';
-import { renderLoading, renderError, toast } from '../states.js';
-
-// Only tabs that match the v2 schema. The v1 tabs (products, quizzes, questions,
-// enrollments, referrals, payouts, incidents, settings) wrote columns v2 dropped
-// and skipped its audit and refund rules; they return with the admin rebuild.
-const TABS = [
-  { id: 'content', label: '📄 Content', module: () => import('./content.js') },
-  { id: 'users',   label: '👥 Users',   module: () => import('./users.js') },
+const SCREENS = [
+  ['home', 'Home', () => import('./home.js')],
+  ['courses', 'Courses', () => import('./courses.js')],
+  ['website', 'Website', () => import('./website.js')],
+  ['students', 'Students', () => import('./students.js')],
+  ['guide', 'ALE guide', () => import('./guide.js')],
+  ['code', null, () => import('./content.js')], // advanced editor, linked from ALE guide
 ];
+const main = $('#main');
+const nav = $('#adm-nav');
 
-// ---- helpers ---------------------------------------------------------------
-
-function getParams() {
-  const sp = new URLSearchParams(location.search);
-  const out = {};
-  for (const [k, v] of sp.entries()) out[k] = v;
-  return out;
-}
-
-function setParam(key, value) {
-  const sp = new URLSearchParams(location.search);
-  if (value == null) sp.delete(key);
-  else sp.set(key, value);
-  const url = sp.toString() ? `?${sp}` : location.pathname;
-  history.pushState({}, '', url);
-}
-
-// ---- tab routing -----------------------------------------------------------
-
-let _activeTabId = null;
-
-async function loadTab(tabId, params) {
-  const panel = $('#admin-panel');
-  const tabDef = TABS.find((t) => t.id === tabId);
-  if (!tabDef) return;
-
-  // Update tab button states
-  for (const btn of document.querySelectorAll('#admin-tab-bar .admin-tab')) {
-    const selected = btn.dataset.tabId === tabId;
-    btn.setAttribute('aria-selected', String(selected));
-  }
-
-  _activeTabId = tabId;
-  renderLoading(panel, `Loading ${tabDef.label}…`);
-
+/** #courses, #courses/new/quiz, #courses/ID, #courses/ID/questions */
+async function route() {
+  clearError();
+  const [screen, ...args] = location.hash.replace(/^#/, '').split('/').filter(Boolean);
+  const found = SCREENS.find(([id]) => id === screen) ?? SCREENS[0];
+  for (const a of nav.children) a.toggleAttribute('aria-current', false);
+  nav.querySelector(`[data-id="${found[0]}"]`)?.setAttribute('aria-current', 'page');
+  const box = el('div', {}, el('p', { class: 'muted', text: 'Loading…' }));
+  main.replaceChildren(box);
+  window.scrollTo(0, 0);
   try {
-    const mod = await tabDef.module();
-    await mod.init(panel, params);
+    const mod = await found[2]();
+    await mod.init(box, args);
   } catch (err) {
-    console.error('[admin] tab load error', err);
-    renderError(panel, `Failed to load ${tabDef.label}: ${err.message}`, () => loadTab(tabId, params));
+    if (!main.contains(box)) return;
+    box.replaceChildren(button('Try again', 'btn--secondary', route));
+    showError(err);
   }
 }
 
-function navigateTab(tabId, extraParams = {}) {
-  const sp = new URLSearchParams();
-  sp.set('tab', tabId);
-  for (const [k, v] of Object.entries(extraParams)) {
-    if (v != null) sp.set(k, v);
-  }
-  history.pushState({}, '', `?${sp}`);
-  loadTab(tabId, { tab: tabId, ...extraParams });
-}
-
-// ---- build tab bar ---------------------------------------------------------
-
-function buildTabBar() {
-  const bar = $('#admin-tab-bar');
-  bar.innerHTML = '';
-  for (const tab of TABS) {
-    const btn = el('button', {
-      class: 'admin-tab',
-      text: tab.label,
-      attrs: {
-        role: 'tab',
-        'aria-selected': 'false',
-        'data-tab-id': tab.id,
-      },
-    });
-    btn.addEventListener('click', () => navigateTab(tab.id));
-    bar.appendChild(btn);
-  }
-}
-
-// ---- popstate --------------------------------------------------------------
-
-window.addEventListener('popstate', () => {
-  const params = getParams();
-  const tabId = TABS.some((t) => t.id === params.tab) ? params.tab : TABS[0].id;
-  loadTab(tabId, params);
-});
-
-// ---- init ------------------------------------------------------------------
-
-(async () => {
-  initNav();
-
-  try {
-    await requireAdmin();
-  } catch (err) {
-    if (err.code === 'auth_required' || err.message === 'redirect') return;
-    if (err.code !== 'not_admin') {
-      const portal = $('#admin-portal');
-      portal.hidden = false;
-      renderError($('#admin-panel'), err.message, () => location.reload());
-      return;
-    }
-    const denied = $('#access-denied');
-    if (denied) denied.hidden = false;
+let last = location.hash;
+window.addEventListener('hashchange', () => {
+  if (location.hash === last) return;
+  if (isDirty() && !confirm('You have changes that are not saved. Leave without saving?')) {
+    history.replaceState(null, '', last || '#home');
     return;
   }
+  setDirty(false);
+  last = location.hash;
+  route();
+});
 
-  // Show portal
-  const portal = $('#admin-portal');
-  if (portal) portal.hidden = false;
+window.addEventListener('adm:reload', route);
 
-  buildTabBar();
-
-  const params = getParams();
-  const tabId = TABS.some((t) => t.id === params.tab) ? params.tab : TABS[0].id;
-  loadTab(tabId, params);
-})();
-
-// Expose navigateTab so tab modules can redirect to sibling tabs
-export { navigateTab };
+async function start() {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) {
+    sessionStorage.setItem('login_redirect', 'admin.html');
+    location.replace('login.html?next=admin.html');
+    return;
+  }
+  $('#logout').hidden = false;
+  $('#logout').addEventListener('click', async () => {
+    if (isDirty() && !confirm('You have changes that are not saved. Log out anyway?')) return;
+    setDirty(false);
+    sessionStorage.clear();
+    await supabase.auth.signOut();
+    location.href = 'index.html';
+  });
+  try {
+    await adminApi.me();
+  } catch (err) {
+    if (err.reason === 'not_admin') {
+      main.replaceChildren(el('div', { class: 'card adm-stack' },
+        el('h1', { text: 'This page is for ArkiPrep admins' }),
+        el('p', { text: `You are logged in as ${session.user.email}, which is not an admin account.` }),
+        el('a', { href: 'index.html', text: 'Go to the website' })));
+    } else {
+      main.replaceChildren(button('Try again', 'btn--secondary', () => location.reload()));
+      showError(err);
+    }
+    return;
+  }
+  nav.replaceChildren(...SCREENS.filter(([, label]) => label).map(([id, label]) => el('a', { href: `#${id}`, text: label, attrs: { 'data-id': id } })));
+  nav.hidden = false;
+  route();
+}
+start();

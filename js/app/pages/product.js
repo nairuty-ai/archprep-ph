@@ -5,7 +5,7 @@
 
 import {
   el, $, peso, formatDate, param, accessLine, thumb, TYPE_LABEL, SUBJECT_LABEL,
-  getProduct, getProductQuizzes, getCatalog, getOwned, getLatestEnrollment,
+  getProduct, getProductQuizzes, getCatalog, getOwned, getLatestEnrollment, pageReady,
 } from '../core.js';
 import { mountShell, goToLogin } from '../shell.js';
 import { stateCard } from '../ui.js';
@@ -121,7 +121,9 @@ async function render(product) {
     if (s.banner) body.append(el('div', { class: `banner banner--${s.banner[0]}`, style: 'font-weight:700', text: s.banner[1] }));
     if (s.price) body.append(el('div', { class: 'price', text: peso(product.price_php) }));
     if (s.access) body.append(el('div', { style: 'font-size:14px;font-weight:700;line-height:1.45', text: s.access }));
-    if (s.primary) {
+    if (s.primary && !pageReady(s.primary[1])) {
+      body.append(el('button', { class: 'btn btn--primary btn--block', text: 'Opening soon', attrs: { type: 'button', disabled: true } }));
+    } else if (s.primary) {
       const a = el('a', { class: 'btn btn--primary btn--block', href: s.primary[1], text: s.primary[0] });
       a.addEventListener('click', gated(s.primary[1]));
       body.append(a);
@@ -193,7 +195,7 @@ async function render(product) {
 
   // Phones: sticky bottom price + primary action (Mobile M3).
   const s = buyState();
-  if (s.primary) {
+  if (s.primary && pageReady(s.primary[1])) {
     document.body.classList.add('has-mobile-buy');
     const bar = el('div', { class: 'mobile-buy' },
       el('div', { class: 'stack' },

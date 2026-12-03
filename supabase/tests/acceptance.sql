@@ -450,6 +450,114 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- Admin portal: courses, questions and site text (0029, BACKEND_RULES §1, §8, §11)
+-- ---------------------------------------------------------------------------
+-- create a quiz course
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"quiz","subject":"A","title":"Subject A Quiz Pack","price_php":"19","time_limit_min":"30","includes":["Explanations"]}')->>'id' as qid \gset
+select pg_temp.check('quiz course created with its quiz + pack', (select count(*) from products where id=:'qid'::uuid and type='quiz' and status='draft' and access_mode='attempts' and attempts_per_purchase=2)=1
+  and (select count(*) from pack_quizzes where product_id=:'qid'::uuid)=1
+  and (select time_limit_sec from quizzes where id=public.admin_course_quiz(:'qid'::uuid))=1800);
+select pg_temp.check('slug auto + unique', (select slug from products where id=:'qid'::uuid)='subject-a-quiz-pack');
+select pg_temp.check('validation refuses bad input',
+  pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"A","title":"ab","price_php":"19","time_limit_min":"5"}'')')='TITLE_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"ALL","title":"Okay title","price_php":"19","time_limit_min":"5"}'')')='SUBJECT_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"A","title":"Okay title","price_php":"0","time_limit_min":"5"}'')')='PRICE_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"A","title":"Okay title","price_php":"19","time_limit_min":"0"}'')')='TIME_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"bundle","subject":"A","title":"Okay title","price_php":"19"}'')')='TYPE_INVALID');
+select pg_temp.check('publish needs questions', pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',''published'')')='NEEDS_QUESTIONS');
+
+-- questions
+select public.admin_question_save('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid, null, '{"text":"Who designed the Parthenon?","options":["Iktinos","Phidias","Vitruvius"],"correct_index":"0","explanation":"Iktinos and Kallikrates.","topic":"History"}')->>'id' as q1 \gset
+select pg_temp.check('question added published, numbered 1', (select count(*) from questions where id=:'q1'::uuid and question_number=1 and status='published' and subject='A' and correct_index=0 and options='["Iktinos", "Phidias", "Vitruvius"]'::jsonb)=1);
+select pg_temp.check('question validation',
+  pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"Hi","options":["a","b"],"correct_index":"0"}'')')='QUESTION_TEXT'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a"],"correct_index":"0"}'')')='QUESTION_OPTIONS'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a","A "],"correct_index":"0"}'')')='QUESTION_SAME_OPTIONS'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a","b"],"correct_index":"2"}'')')='QUESTION_ANSWER'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a","b"]}'')')='QUESTION_ANSWER');
+select pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',''published'')') as pub \gset
+select pg_temp.check('publish works now and publishes the quiz', :'pub'='OK'
+  and (select status from products where id=:'qid'::uuid)='published' and (select status from quizzes where id=public.admin_course_quiz(:'qid'::uuid))='published');
+
+-- edit creates a version; a past attempt keeps the old row
+select pg_temp.check('student cannot attempt without access', pg_temp.try('select public.start_attempt(''10000000-0000-0000-0000-000000000002'', public.admin_course_quiz('''||:'qid'||'''))') in ('NO_ACCESS','ATTEMPTS_USED'));
+select public.admin_question_save('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid, :'q1'::uuid, '{"text":"Who designed the Parthenon (edited)?","options":["Iktinos","Phidias"],"correct_index":"0"}')->>'id' as q1b \gset
+select pg_temp.check('edit archives the old version and keeps the number',
+  (select status from questions where id=:'q1'::uuid)='archived'
+  and (select version from questions where id=:'q1b'::uuid)=2
+  and (select lineage_id from questions where id=:'q1b'::uuid)=(select lineage_id from questions where id=:'q1'::uuid)
+  and (select question_number from questions where id=:'q1b'::uuid)=1
+  and (select status from questions where id=:'q1b'::uuid)='published');
+select pg_temp.check('cannot remove the last live question of a live course',
+  pg_temp.try('select public.admin_question_remove(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''','''||:'q1b'||''')')='LAST_QUESTION'
+  and (select status from questions where id=:'q1b'::uuid)='published');
+
+-- import
+select public.admin_questions_import('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid, '[{"text":"Valid question one?","options":["a","b"],"correct_index":"1"},{"text":"no","options":["a","b"],"correct_index":"0"},{"text":"Valid question two?","options":["x","y","z"],"correct_index":"2"}]') as imp \gset
+select pg_temp.check('import adds valid rows as drafts and lists the rest', (:'imp'::jsonb->>'added')='2' and (:'imp'::jsonb->'rejected')=('[{"row":2,"reason":"QUESTION_TEXT"}]')::jsonb
+  and (select count(*) from questions where quiz_id=public.admin_course_quiz(:'qid'::uuid) and status='draft')=2);
+select public.admin_questions_publish('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid)->>'published' as np \gset
+select pg_temp.check('publish drafts', :'np'='2'
+  and (select count(*) from questions where quiz_id=public.admin_course_quiz(:'qid'::uuid) and status='published')=3);
+select pg_temp.check('import limits', pg_temp.try('select public.admin_questions_import(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',''[]'')')='IMPORT_EMPTY');
+
+-- material course needs a file
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"material","subject":"B","title":"Subject B Reviewer","price_php":"49"}')->>'id' as mid \gset
+select pg_temp.check('material has no quiz and needs a file',
+  public.admin_course_quiz(:'mid'::uuid) is null
+  and (select access_mode from products where id=:'mid'::uuid)='exam_date'
+  and pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''published'')')='NEEDS_FILE');
+select pg_temp.try('select public.admin_course_media(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''file'',''../secret.pdf'')') as m1,
+       pg_temp.try('select public.admin_course_media(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''file'','''||:'mid'||'/reviewer.pdf'',12)') as m2 \gset
+select pg_temp.check('upload path must be inside the course folder',
+  :'m1'='FILE_INVALID' and :'m2'='OK' and (select material_pages from products where id=:'mid'::uuid)=12);
+select pg_temp.check('material publishes with a file', pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''published'')')='OK');
+
+-- mock forces ALL; free forces price 0
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"mock","subject":"A","title":"Full Mock Board","price_php":"49","time_limit_min":"300"}')->>'id' as kid \gset
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"free","subject":"A","title":"Free Diagnostic","price_php":"49","time_limit_min":"0"}')->>'id' as fid \gset
+select pg_temp.check('mock is ALL subjects; free is 0 and unlimited',
+  (select subject from products where id=:'kid'::uuid)='ALL'
+  and (select price_php from products where id=:'fid'::uuid)=0
+  and (select access_mode from products where id=:'fid'::uuid)='unlimited');
+select pg_temp.check('a mock question needs its own subject',
+  pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'kid'||''',null,''{"text":"A mock question?","options":["a","b"],"correct_index":"0"}'')')='QUESTION_SUBJECT'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'kid'||''',null,''{"text":"A mock question?","options":["a","b"],"correct_index":"0","subject":"B"}'')')='OK');
+
+-- delete rules
+select pg_temp.try('select public.admin_course_delete(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''')') as d1,
+       pg_temp.try('select public.admin_course_delete(''10000000-0000-0000-0000-000000000009'','''||:'fid'||''')') as d2 \gset
+select pg_temp.check('live course cannot be deleted; unused draft can',
+  :'d1'='COURSE_IS_LIVE' and :'d2'='OK' and (select count(*) from products where id=:'fid'::uuid)=0);
+select pg_temp.check('cheat sheet cannot be published until checkout works',
+  pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'',(select id from products where slug=''ale-cheat-sheet''),''published'')')='CHECKOUT_NOT_READY');
+
+-- a course with students cannot be deleted
+insert into public.orders (user_id, product_id, price_php, total_php, status, access_snapshot)
+ values ('10000000-0000-0000-0000-000000000002', :'kid'::uuid, 49, 49, 'created', '{}');
+select pg_temp.check('a course with an order cannot be deleted', pg_temp.try('select public.admin_course_delete(''10000000-0000-0000-0000-000000000009'','''||:'kid'||''')')='COURSE_IN_USE');
+
+-- list + settings + audit
+select public.admin_courses_list() as lst \gset
+select pg_temp.check('list reports counts and subjects', jsonb_array_length(:'lst'::jsonb->'courses') >= 4
+  and (:'lst'::jsonb->'subjects')='["A","B"]'::jsonb and (:'lst'::jsonb->>'students')::int >= 3
+  and (select (c->>'live_questions')::int from jsonb_array_elements(:'lst'::jsonb->'courses') c where c->>'id'=:'qid')=3);
+select pg_temp.try('select public.admin_site_setting(''10000000-0000-0000-0000-000000000009'',''contact_email'',''nope'')') as s1,
+       pg_temp.try('select public.admin_site_setting(''10000000-0000-0000-0000-000000000009'',''quiz_attempts'',''9'')') as s2,
+       pg_temp.try('select public.admin_site_setting(''10000000-0000-0000-0000-000000000009'',''announcement_banner'',''Enrolment is open'')') as s3 \gset
+select pg_temp.check('site settings validated and audited',
+  :'s1'='EMAIL_INVALID' and :'s2'='SETTING_INVALID' and :'s3'='OK'
+  and (select value from settings where key='announcement_banner')='Enrolment is open');
+select pg_temp.check('every change is audited with the actor email',
+  (select count(*) from audit_log where area in ('courses','questions') and actor_email='rehinaneel@gmail.com')>=10
+  and (select count(*) from audit_log where action='course_published')=2);
+select pg_temp.check('clients cannot call the admin functions',
+  not has_function_privilege('authenticated','public.admin_course_save(uuid,uuid,jsonb)','execute')
+  and not has_function_privilege('anon','public.admin_courses_list()','execute')
+  and has_function_privilege('authenticated','public.am_i_admin()','execute'));
+
+
+-- ---------------------------------------------------------------------------
 -- Security spot checks
 -- ---------------------------------------------------------------------------
 select pg_temp.check('sec. leaderboard callable by anon, shows display names only',

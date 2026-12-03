@@ -1,0 +1,66 @@
+/* admin.css — the admin portal, on top of app.css tokens and components. */
+.adm {
+  background: var(--surface-2);
+  /* Names the ALE guide editor (js/admin/content.js) uses. */
+  --card: #fff; --muted: var(--text-3); --tap: 44px; --radius: var(--r-card); --radius-sm: var(--r-btn);
+  --fs-xs: 13px; --fs-sm: 15px; --fs-md: 18px; --font-body: var(--font);
+}
+.adm .btn--outline { background: #fff; border-color: var(--border-strong); color: var(--ink); font-weight: 700; }
+.adm #toast-tray .toast { position: static; transform: none; }
+.adm .btn--danger { background: #fff; border-color: var(--danger-text); color: var(--danger-text); font-weight: 700; }
+.adm .btn--sm { min-height: 44px; }
+.adm-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 24px; background: #fff; border-bottom: 1px solid var(--border); }
+.adm-brand { font-weight: 800; font-size: 21px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.adm-brand span { color: var(--primary); }
+.adm-brand small { font-size: 13px; font-weight: 700; color: var(--text-3); margin-left: 4px; }
+.adm-top-actions { display: flex; gap: 8px; }
+.adm-nav { display: flex; gap: 4px; padding: 0 24px; background: #fff; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.adm-nav[hidden] { display: none; }
+.adm-nav a { padding: 14px 16px; font-weight: 700; color: var(--text-2); text-decoration: none; border-bottom: 3px solid transparent; white-space: nowrap; }
+.adm-nav a[aria-current="page"] { color: var(--primary); border-bottom-color: var(--primary); }
+.adm-main { width: 100%; max-width: 1040px; margin: 0 auto; padding: 28px 24px 96px; outline: 0; }
+.adm-main h1 { font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
+.adm-main h2 { font-size: 20px; font-weight: 800; }
+.adm-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.adm-stack { display: flex; flex-direction: column; gap: 16px; }
+.adm-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.adm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+.adm-tile { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 18px; background: #fff; border: 1px solid var(--border-strong); border-radius: var(--r-card); color: var(--ink); text-decoration: none; cursor: pointer; font: inherit; }
+.adm-tile:hover { border-color: var(--primary); }
+.adm-tile strong { font-size: 17px; }
+.adm-tile span { font-size: 14px; color: var(--text-3); line-height: 1.45; }
+.adm-course { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; gap: 16px; align-items: center; background: #fff; border: 1px solid var(--border); border-radius: var(--r-card); padding: 14px; }
+.adm-course .thumb { border-radius: 6px; font-size: 11px; }
+.adm-course h3 { font-size: 17px; font-weight: 800; line-height: 1.3; }
+.adm-form { display: flex; flex-direction: column; gap: 18px; }
+.adm-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.adm textarea.input { min-height: 96px; line-height: 1.5; resize: vertical; font-family: inherit; }
+.adm .field .hint { font-size: 13px; }
+.adm-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.adm-steps li { display: flex; gap: 10px; font-size: 15px; }
+.adm-steps .ok { color: var(--success-text); font-weight: 800; }
+.adm-steps .todo { color: var(--text-4); font-weight: 800; }
+.adm-cover { width: 100%; max-width: 320px; }
+.adm-q { background: #fff; border: 1px solid var(--border); border-radius: var(--r-card); padding: 16px; }
+.adm-q ol { margin: 8px 0 0; padding-left: 24px; list-style: upper-alpha; font-size: 15px; line-height: 1.6; }
+.adm-q li.right { font-weight: 700; color: var(--success-text); }
+.adm-q p { white-space: pre-wrap; line-height: 1.5; }
+.adm-choice { display: grid; grid-template-columns: 44px 1fr; gap: 8px; align-items: center; }
+.adm-choice input[type="radio"] { width: 22px; height: 22px; margin: 0 auto; accent-color: var(--success); }
+/* Not sticky: it would cover the field being typed in. */
+.adm-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--border); padding-top: 16px; }
+.card.adm-head { margin: 0; }
+.adm-table { width: 100%; border-collapse: collapse; font-size: 14px; background: #fff; }
+.adm-table th, .adm-table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.adm-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-card); }
+@media (max-width: 680px) {
+  .adm-top-actions .btn { white-space: nowrap; padding: 8px 10px; font-size: 13px; }
+  .adm-brand { font-size: 18px; }
+  .adm-brand small { display: none; }
+  .adm-top, .adm-nav { padding-left: 12px; padding-right: 12px; }
+  .adm-main { padding: 20px 14px 80px; }
+  .adm-course { grid-template-columns: 88px minmax(0, 1fr); }
+  .adm-course .adm-row { grid-column: 1 / -1; }
+  .adm-two { grid-template-columns: 1fr; }
+  .adm-nav a { padding: 14px 11px; }
+}
