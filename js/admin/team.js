@@ -44,7 +44,7 @@ export async function init(box) {
       button('+ Add an admin', 'btn--primary', () => open(passwordForm('New admin', true, async (btn, email, pass) => {
         if (await run(btn, () => adminApi.addAdmin(email, pass), 'Admin added.')) reload();
       })))),
-    el('p', { class: 'muted', text: 'Only the people below can open this portal. They can do everything except this page.' }),
+    el('p', { class: 'muted', text: 'Only the people below can open this portal. They can do everything except this page and Coupons.' }),
     formBox,
     ...admins.map((a) => el('article', { class: 'card adm-head' },
       el('div', { class: 'adm-stack', style: 'gap:6px;min-width:0' },

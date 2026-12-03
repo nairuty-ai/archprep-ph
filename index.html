@@ -78,9 +78,17 @@
     </section>
 
     <!-- Moving posters: home.js shows the ones whose feature is live and
-         advances the row every 5s (pausable; still with reduced motion). -->
+         posters.js moves the row in an endless loop (pausable; still with
+         reduced motion). -->
     <section class="posters" id="posters" aria-label="Highlights">
       <ul class="poster-track" id="poster-track" tabindex="0" aria-label="Posters, scrollable">
+        <li class="poster poster--teal" data-needs="always"><a href="catalog.html">
+          <span class="poster-eyebrow">MADE BY PROFESSIONALS</span>
+          <span class="poster-big">Licensed</span>
+          <strong>All quizzes and materials are made by licensed architects and experts.</strong>
+          <span class="poster-text">Quizzes and reviewers made for the ALE.</span>
+          <span class="poster-cta">Browse the courses →</span>
+        </a></li>
         <li class="poster poster--red" data-needs="guide" hidden><a href="ale-guide#g-passing">
           <span class="poster-eyebrow">THE 50% RULE</span>
           <span class="poster-big">70.6%</span>
@@ -124,7 +132,11 @@
           <span class="poster-cta">*Terms apply →</span>
         </a></li>
       </ul>
-      <button type="button" class="poster-pause" id="poster-pause" aria-pressed="false">Pause</button>
+      <div class="poster-nav">
+        <button type="button" class="poster-btn" id="poster-prev" aria-label="Previous poster">←</button>
+        <button type="button" class="poster-btn" id="poster-next" aria-label="Next poster">→</button>
+        <button type="button" class="poster-pause" id="poster-pause" aria-pressed="false">Pause</button>
+      </div>
     </section>
 
     <!-- ALE guide teaser. Hidden unless the content_pages_enabled setting is

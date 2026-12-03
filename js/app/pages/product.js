@@ -5,7 +5,7 @@
 
 import {
   el, $, peso, formatDate, param, accessLine, thumb, TYPE_LABEL, SUBJECT_LABEL,
-  getProduct, getProductQuizzes, getCatalog, getOwned, getLatestEnrollment, pageReady,
+  getProduct, getProductQuizzes, getCatalog, getOwned, getLatestEnrollment, pageReady, callFn, setBusy, toast,
 } from '../core.js';
 import { mountShell, goToLogin } from '../shell.js';
 import { stateCard } from '../ui.js';
@@ -115,6 +115,67 @@ async function render(product) {
     return items;
   }
 
+  const COUPON_ERRORS = {
+    COUPON_INVALID: 'This code is not valid. Check the spelling.',
+    COUPON_NOT_APPLICABLE: 'This code does not work for this course.',
+    COUPON_UNAVAILABLE: 'This code has already been used up.',
+    COUPON_NOT_FREE: 'This code does not cover the full price.',
+    TOO_MANY_TRIES: 'Too many tries. Wait an hour and try again.',
+    ALREADY_OWNED: 'You already own this course. Reload the page.',
+    SIGNUP_INCOMPLETE: 'Finish your sign up first, then enter the code.',
+    EXAM_DATE_NOT_SET: 'This course cannot be unlocked right now. Please contact us.',
+    PRODUCT_NOT_FOUND: 'This course is not available right now.',
+    auth_required: 'Your session ended. Log in and try again.',
+  };
+
+  /** "Have a coupon code?" — a 100% code unlocks the course here. */
+  function couponBox() {
+    const code = el('input', { class: 'input input--soft', style: 'text-transform:uppercase;min-width:0;flex:1',
+      attrs: { id: 'coupon-code', type: 'text', maxlength: 32, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-describedby': 'coupon-msg' } });
+    const apply = el('button', { class: 'btn btn--secondary', text: 'Apply', attrs: { type: 'submit' } });
+    const msg = el('div', { attrs: { id: 'coupon-msg', role: 'status' } });
+    const fail = (err) => msg.replaceChildren(el('div', { class: 'banner banner--danger', text: COUPON_ERRORS[err.code] ?? err.message }));
+
+    const form = el('form', { class: 'stack gap-6', attrs: { novalidate: true } },
+      el('label', { text: 'Coupon code', style: 'font-size:14px;font-weight:700', attrs: { for: 'coupon-code' } }),
+      el('div', { class: 'row gap-6' }, code, apply), msg);
+    code.addEventListener('input', () => msg.replaceChildren());
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const value = code.value.trim();
+      if (!value) { code.focus(); return; }
+      if (!user) { goToLogin('buy', location.pathname.split('/').pop() + location.search); return; }
+      setBusy(apply, true);
+      try {
+        const q = await callFn('coupon?action=check', { product: product.id, code: value });
+        msg.replaceChildren(q.total_php === 0 ? freeOffer(q, value) : el('div', { class: 'banner banner--success' },
+          el('strong', { text: `${peso(q.total_php)} instead of ${peso(q.price_php)}` }),
+          el('div', { text: 'Enter this code again when you pay. Online payment opens soon.' })));
+      } catch (err) { fail(err); } finally { setBusy(apply, false); }
+    });
+
+    function freeOffer(q, value) {
+      const terms = el('input', { attrs: { type: 'checkbox' } });
+      const unlock = el('button', { class: 'btn btn--primary btn--block', text: 'Unlock for free', attrs: { type: 'button', disabled: true } });
+      terms.addEventListener('change', () => { unlock.disabled = !terms.checked; });
+      unlock.addEventListener('click', async () => {
+        setBusy(unlock, true);
+        try {
+          await callFn('coupon?action=redeem', { product: product.id, code: value, terms: terms.checked });
+          toast('Course unlocked.');
+          setTimeout(() => location.reload(), 700);
+        } catch (err) { fail(err); }
+      });
+      return el('div', { class: 'stack gap-10' },
+        el('div', { class: 'banner banner--success' }, el('strong', { text: `${q.code}: free instead of ${peso(q.price_php)}` })),
+        el('label', { class: 'row gap-6', style: 'font-size:14px;align-items:flex-start' }, terms,
+          el('span', {}, 'I agree to the ', el('a', { href: 'faq.html', text: 'terms', attrs: { target: '_blank', rel: 'noopener' } }), '.')),
+        unlock);
+    }
+
+    return el('details', { class: 'coupon' }, el('summary', { text: 'Have a coupon code?', style: 'cursor:pointer;font-weight:700;font-size:14px;padding:10px 0' }), form);
+  }
+
   function buyBox() {
     const s = buyState();
     const body = el('div', { class: 'body' });
@@ -128,6 +189,7 @@ async function render(product) {
       a.addEventListener('click', gated(s.primary[1]));
       body.append(a);
     }
+    if (s.price && product.type !== 'free') body.append(couponBox());
     if (s.trySample) {
       body.append(el('a', {
         class: 'btn btn--secondary btn--block',

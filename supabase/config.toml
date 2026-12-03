@@ -125,3 +125,9 @@ verify_jwt = true
 
 [functions.admin-team]
 verify_jwt = true
+
+[functions.admin-coupons]
+verify_jwt = true
+
+[functions.coupon]
+verify_jwt = true

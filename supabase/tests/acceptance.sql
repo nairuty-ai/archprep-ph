@@ -596,6 +596,75 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- Coupons (0031). rehinaneel@ is the owner at this point; ben is a student.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-000000000009';
+  b uuid := '10000000-0000-0000-0000-000000000002';
+  c uuid := '10000000-0000-0000-0000-000000000003';
+  p uuid := '20000000-0000-0000-0000-000000000003';
+  v jsonb; v_id uuid; n int; r int;
+begin
+  perform pg_temp.check('coupon. only the owner manages codes',
+    pg_temp.try(format('select public.admin_coupons_list(%L)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"X99","percent":10}'')', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_coupon_active(%L, gen_random_uuid(), true)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_coupon_delete(%L, gen_random_uuid())', b)) = 'OWNER_ONLY');
+  perform pg_temp.check('coupon. bad input refused',
+    pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"A B","percent":10}'')', o)) = 'COUPON_CODE'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":101}'')', o)) = 'COUPON_PERCENT'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":0}'')', o)) = 'COUPON_PERCENT'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":5,"usage_limit":0}'')', o)) = 'COUPON_LIMIT'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":5,"expires_on":"2020-01-01"}'')', o)) = 'COUPON_DATE'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":5,"emails":["nope"]}'')', o)) = 'EMAIL_INVALID'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"ale2027","percent":5}'')', o)) = 'COUPON_EXISTS');
+
+  v := public.admin_coupon_save(o, null, '{"code":" free-test ","percent":100,"usage_limit":1,"expires_on":"2099-01-31","emails":[" BEN@test.ph "]}');
+  v_id := (v->>'id')::uuid;
+  perform pg_temp.check('coupon. saved, upper case, end date kept',
+    v->>'code' = 'FREE-TEST' and (select x->>'expires_on' = '2099-01-31' and x->>'status' = 'on'
+      from jsonb_array_elements(public.admin_coupons_list(o)) x where x->>'id' = v_id::text));
+  perform pg_temp.check('coupon. only for the listed email',
+    pg_temp.try(format('select public.coupon_quote(%L, %L, ''FREE-TEST'')', c, p)) = 'COUPON_INVALID'
+    and pg_temp.try(format('select public.redeem_coupon(%L, %L, ''FREE-TEST'', true)', c, p)) = 'COUPON_INVALID');
+  perform pg_temp.check('coupon. quote 19 -> 0', public.coupon_quote(b, p, ' free-test ')->>'total_php' = '0');
+  perform pg_temp.check('coupon. a partial code cannot unlock',
+    pg_temp.try(format('select public.redeem_coupon(%L, %L, ''ALE2027'', true)', b, p)) = 'COUPON_NOT_FREE');
+  perform pg_temp.check('coupon. no code, no terms, no unlock',
+    pg_temp.try(format('select public.redeem_coupon(%L, %L, '''', true)', b, p)) = 'COUPON_INVALID'
+    and pg_temp.try(format('select public.redeem_coupon(%L, %L, ''FREE-TEST'', false)', b, p)) = 'TERMS_REQUIRED');
+  perform pg_temp.check('coupon. a 100% code still cannot open a payment',
+    pg_temp.try(format('select public.create_order(%L, %L, ''gcash'', ''FREE-TEST'', null, true)', b, p)) = 'COUPON_TOTAL_TOO_LOW');
+
+  update public.enrollments set status = 'ended', ended_at = now() where user_id = b and product_id = p and status = 'active';
+  select count(*) into r from public.referrals;
+  perform public.redeem_coupon(b, p, 'free-test', true);
+  select count(*) into n from public.enrollments where user_id = b and product_id = p and status = 'active' and attempts_allowed = 2;
+  perform pg_temp.check('coupon. 100% unlocks, order paid at 0, no referral reward',
+    n = 1 and (select count(*) from public.referrals) = r
+    and exists (select 1 from public.orders where user_id = b and product_id = p and coupon_id = v_id
+                and status = 'paid' and total_php = 0 and method = 'coupon'));
+  perform pg_temp.check('coupon. second redeem: already owned; limit used up',
+    pg_temp.try(format('select public.redeem_coupon(%L, %L, ''FREE-TEST'', true)', b, p)) = 'ALREADY_OWNED'
+    and pg_temp.try(format('select public.coupon_quote(%L, %L, ''FREE-TEST'')', b, '20000000-0000-0000-0000-000000000001')) = 'COUPON_UNAVAILABLE'
+    and (select used_count = 1 and reserved_count = 0 from public.coupons where id = v_id));
+  perform pg_temp.check('coupon. used codes are kept, off codes refused',
+    pg_temp.try(format('select public.admin_coupon_delete(%L, %L)', o, v_id)) = 'COUPON_USED');
+  perform public.admin_coupon_save(o, v_id, '{"percent":100}');
+  perform public.admin_coupon_active(o, v_id, false);
+  perform pg_temp.check('coupon. switched off',
+    pg_temp.try(format('select public.coupon_quote(%L, %L, ''FREE-TEST'')', b, p)) = 'COUPON_INVALID');
+  for n in 1..20 loop perform public.coupon_try(c); end loop;
+  perform pg_temp.check('coupon. 20 tries an hour', not public.coupon_try(c) and public.coupon_try(b));
+  perform pg_temp.check('coupon. clients cannot call these',
+    not has_function_privilege('authenticated', 'public.redeem_coupon(uuid,uuid,text,boolean)', 'execute')
+    and not has_function_privilege('authenticated', 'public.coupon_quote(uuid,uuid,text)', 'execute')
+    and not has_function_privilege('authenticated', 'public.admin_coupon_save(uuid,uuid,jsonb)', 'execute')
+    and not has_table_privilege('authenticated', 'public.coupon_tries', 'select'));
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- Security spot checks
 -- ---------------------------------------------------------------------------
 select pg_temp.check('sec. leaderboard callable by anon, shows display names only',

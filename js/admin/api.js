@@ -50,6 +50,14 @@ const MESSAGES = {
   PASSWORD_NOT_SET: 'The password could not be saved. Try a longer or different one.',
   TOO_MANY_TRIES: 'Too many tries. Wait a few minutes and try again.',
   PASSWORD_CHANGE_REQUIRED: 'Choose your own password first. Reload the page.',
+  // Coupons
+  COUPON_CODE: 'The code needs 3 to 32 letters, numbers, - or _, without spaces.',
+  COUPON_PERCENT: 'Enter a discount from 1 to 100 percent.',
+  COUPON_LIMIT: 'Enter how many times it can be used, at least 1, or leave it empty.',
+  COUPON_DATE: 'The last day has to be today or later, or leave it empty.',
+  COUPON_EXISTS: 'That code already exists. Choose another one.',
+  COUPON_NOT_FOUND: 'That coupon no longer exists. Reload the page.',
+  COUPON_USED: 'This coupon was already used, so it is kept for the records. Switch it off instead.',
   // Settings
   SETTING_INVALID: 'That setting cannot be changed here.',
   EMAIL_INVALID: 'Enter a valid email address.',
@@ -128,6 +136,12 @@ export const adminApi = {
   addAdmin: (email, password) => call('admin-team?action=add', { method: 'POST', body: { email, password } }),
   resetAdmin: (email, password) => call('admin-team?action=reset', { method: 'POST', body: { email, password } }),
   removeAdmin: (email) => call('admin-team?action=remove', { method: 'POST', body: { email } }),
+
+  // Coupons (head admin only)
+  coupons: () => call('admin-coupons?action=list'),
+  saveCoupon: (id, data) => call('admin-coupons?action=save', { method: 'POST', body: { id, data } }),
+  couponActive: (id, active) => call('admin-coupons?action=active', { method: 'POST', body: { id, active } }),
+  deleteCoupon: (id) => call('admin-coupons?action=delete', { method: 'POST', body: { id } }),
 
   // Courses
   courses: () => call('admin-courses?action=list'),

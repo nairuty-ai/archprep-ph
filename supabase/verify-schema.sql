@@ -65,7 +65,7 @@ create or replace function pg_temp.v2_tables() returns text[] language sql immut
   select array[
     'admins','attempt_answers','attempts','audit_log','auth_events','auth_locks',
     'balance_ledger','bank_deposits','consents','content_page_versions','content_pages',
-    'coupon_reservations','coupons','enrollments','incidents','issues','job_interests','orders','outbox','pack_quizzes',
+    'coupon_reservations','coupon_tries','coupons','enrollments','incidents','issues','job_interests','orders','outbox','pack_quizzes',
     'payment_events','payouts','products','profiles','questions','quizzes',
     'referrals','sessions','settings']::text[];
 $$;
@@ -194,6 +194,7 @@ begin
       ('auth_events',     'authenticated', '(none)'),
       ('auth_locks',      'authenticated', '(none)'),
       ('coupon_reservations', 'authenticated', '(none)'),
+      ('coupon_tries',    'authenticated', '(none)'),
       ('job_interests',   'anon',          '(none)'),
       ('job_interests',   'authenticated', '(none)'),
       ('content_pages',   'anon',          null),

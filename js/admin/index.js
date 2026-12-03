@@ -10,6 +10,7 @@ const SCREENS = [
   ['website', 'Website', () => import('./website.js')],
   ['students', 'Students', () => import('./students.js')],
   ['guide', 'ALE guide', () => import('./guide.js')],
+  ['coupons', 'Coupons', () => import('./coupons.js'), true], // head admin only
   ['team', 'Manage admins', () => import('./team.js'), true], // head admin only
   ['account', 'Change password', () => import('./account.js')],
   ['code', null, () => import('./content.js')], // advanced editor, linked from ALE guide
