@@ -63,7 +63,8 @@ async function render(product) {
       return {
         banner: ['success', `✓ You own this · access until ${formatDate(own.expires_at)} (ALE)`],
         access: 'Access ends on the ALE date. After that you can buy it again for the next exam.',
-        primary: ['Open reviewer', `viewer.html?product=${encodeURIComponent(product.slug)}`],
+        primary: product.slug === 'ale-cheat-sheet' ? ['Open cheat sheet', 'ale-guide/cheat-sheet']
+          : ['Open reviewer', `viewer.html?product=${encodeURIComponent(product.slug)}`],
       };
     }
     if (own && isAttempts) {

@@ -67,6 +67,39 @@ if (paid.length) $('#from-price').textContent = 'from ' + peso(Math.min(...paid)
 const free = products.find((p) => p.type === 'free');
 if (free) $('#free-cta').href = `product.html?slug=${encodeURIComponent(free.slug)}`;
 
+// ---------------------------------------------------------------------------
+// Posters: show the ones whose feature is live, then move one step every 5s.
+// Stops on hover, focus, Pause, a hidden tab or reduced motion.
+// ---------------------------------------------------------------------------
+const guideOn = String(settings.content_pages_enabled || '').trim().toLowerCase() === 'on';
+for (const li of $$('[data-needs]')) {
+  const need = li.dataset.needs;
+  li.hidden = !(need === 'always' || (need === 'guide' ? guideOn : products.some((p) => p.type === need)));
+}
+if (settings.exam_date) {
+  const days = Math.ceil((new Date(settings.exam_date + 'T00:00:00+08:00') - Date.now()) / 864e5);
+  if (days > 0) $('#poster-days').textContent = `${days} day${days === 1 ? '' : 's'}`;
+}
+{
+  const box = $('#posters');
+  const track = $('#poster-track');
+  const button = $('#poster-pause');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  let paused = false;
+  button.hidden = still.matches;
+  button.addEventListener('click', () => {
+    paused = !paused;
+    button.setAttribute('aria-pressed', String(paused));
+    button.textContent = paused ? 'Play' : 'Pause';
+  });
+  setInterval(() => {
+    if (paused || still.matches || document.hidden || box.matches(':hover') || track.contains(document.activeElement)) return;
+    const first = $$('.poster', track).find((p) => !p.hidden);
+    const end = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+    track.scrollTo({ left: end ? 0 : track.scrollLeft + first.offsetWidth + 16, behavior: 'smooth' });
+  }, 5000);
+}
+
 const grid = $('#course-grid');
 grid.removeAttribute('aria-busy');
 grid.classList.add('fade-in');

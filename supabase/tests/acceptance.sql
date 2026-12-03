@@ -395,8 +395,27 @@ begin
   set local role anon;
   select count(*) into v_n_anon from public.content_pages;
   reset role;
-  perform pg_temp.check('content. anon reads both pages once the flag is on', v_n_anon = 2);
+  perform pg_temp.check('content. anon reads the guide, not the cheat sheet row, once the flag is on', v_n_anon = 1);
+  perform pg_temp.check('cheat. public half has no B/C facts or recap',
+    (select jsonb_array_length(j->'recap') = 0 and j::text not like '%weak in tension%' and j::text like '%Weighted average%'
+       from (select public.cheat_sheet_public()->'json' j) x));
   update public.settings set value = 'off' where key = 'content_pages_enabled';
+  perform pg_temp.check('cheat. nothing public while the flag is off', public.cheat_sheet_public() is null);
+  perform set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000003', true);
+  perform set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000003"}', true);
+  delete from public.attempts where user_id = '10000000-0000-0000-0000-000000000003';
+  update public.enrollments set status = 'revoked' where user_id = '10000000-0000-0000-0000-000000000003';
+  perform pg_temp.check('cheat. no enrollment, no full sheet',
+    pg_temp.try('select public.cheat_sheet_full()') = 'NO_ACCESS');
+  insert into public.enrollments (user_id, product_id, source, access_mode, expires_at)
+  values ('10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000002', 'purchase', 'exam_date', now() + interval '1 day');
+  perform pg_temp.check('cheat. a reviewer unlocks the full sheet',
+    public.cheat_sheet_full()::text like '%weak in tension%');
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.check('cheat. 13 pesos, draft, no commission',
+    (select price_php = 13 and status = 'draft' and public.referral_reward_for(id, 13) = 0
+       from public.products where slug = 'ale-cheat-sheet'));
 
   select count(*) into v_audit from public.audit_log where area = 'content';
   for i in 1..12 loop

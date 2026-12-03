@@ -77,6 +77,56 @@
       </div>
     </section>
 
+    <!-- Moving posters: home.js shows the ones whose feature is live and
+         advances the row every 5s (pausable; still with reduced motion). -->
+    <section class="posters" id="posters" aria-label="Highlights">
+      <ul class="poster-track" id="poster-track" tabindex="0" aria-label="Posters, scrollable">
+        <li class="poster poster--red" data-needs="guide" hidden><a href="ale-guide#g-passing">
+          <span class="poster-eyebrow">THE 50% RULE</span>
+          <span class="poster-big">70.6%</span>
+          <strong>Good average. Still failed.</strong>
+          <span class="poster-text">88, 86 and 46 clears the average but fails on one subject. Check your own scores.</span>
+          <span class="poster-cta">Try the score calculator →</span>
+        </a></li>
+        <li class="poster poster--navy" data-needs="guide" hidden><a href="ale-guide#g-strategy">
+          <span class="poster-eyebrow">NEXT ALE</span>
+          <span class="poster-big" id="poster-days">12 weeks</span>
+          <strong>The board has a date. Have a plan.</strong>
+          <span class="poster-text">A free week-by-week review plan, built around the exam weights.</span>
+          <span class="poster-cta">Get the 12-week plan →</span>
+        </a></li>
+        <li class="poster poster--amber" data-needs="guide" hidden><a href="ale-guide/cheat-sheet">
+          <span class="poster-eyebrow">ALE CHEAT SHEET</span>
+          <span class="poster-big">½ free</span>
+          <strong>Last-week facts, on one page.</strong>
+          <span class="poster-text">Exam rules and Subject A are open to everyone. No account needed.</span>
+          <span class="poster-cta">Read the free half →</span>
+        </a></li>
+        <li class="poster poster--blue" data-needs="material" hidden><a href="catalog.html?type=material">
+          <span class="poster-eyebrow">SUBJECT REVIEWERS</span>
+          <span class="poster-big"><span data-price="material">₱49</span></span>
+          <strong>One subject. Yours until exam day.</strong>
+          <span class="poster-text">Pay only for the subject you need. No subscription.</span>
+          <span class="poster-cta">See the reviewers →</span>
+        </a></li>
+        <li class="poster poster--ink" data-needs="mock" hidden><a href="catalog.html?type=mock">
+          <span class="poster-eyebrow">FULL MOCK BOARD</span>
+          <span class="poster-big">2 tries</span>
+          <strong>Make your mistakes here first.</strong>
+          <span class="poster-text">Timed, board-style, with a subject breakdown after every attempt.</span>
+          <span class="poster-cta">Take the mock board →</span>
+        </a></li>
+        <li class="poster poster--green" data-needs="always"><a href="faq.html#referral-terms">
+          <span class="poster-eyebrow">REFER &amp; EARN</span>
+          <span class="poster-big">Cash*</span>
+          <strong>Review together. Earn together.</strong>
+          <span class="poster-text">Share your link and get a cash reward when a friend buys a course.</span>
+          <span class="poster-cta">*Terms apply →</span>
+        </a></li>
+      </ul>
+      <button type="button" class="poster-pause" id="poster-pause" aria-pressed="false">Pause</button>
+    </section>
+
     <!-- ALE guide teaser. Hidden unless the content_pages_enabled setting is
          on: shown right away from this tab's cached settings, otherwise by
          home.js once settings load. -->

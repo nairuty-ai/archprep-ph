@@ -1,15 +1,17 @@
 /* ALE cheat sheet (/ale-guide/cheat-sheet). Rendered by the Worker with the
  * ?f= filter already applied; this makes the chips live, keeps the filter in
- * the URL so it can be shared, and wires the print button. */
+ * the URL so it can be shared, and opens the locked half for owners. */
 
 import { $, $$ } from '../core.js';
+import { supabase } from '../core.js';
 import { mountShell } from '../shell.js';
+import { cardHtml, recapHtml } from '../content/render.mjs';
 
-mountShell({});
+const shell = mountShell({});
 
 const FILTERS = ['all', 'A', 'B', 'C', 'X'];
 const chips = $$('[data-f]');
-const cards = $$('.cs-card');
+let cards = $$('.cs-card');
 const tail = $('[data-tail]');
 const count = $('[data-cs-count]');
 
@@ -34,7 +36,25 @@ function apply(f, updateUrl) {
 }
 
 for (const chip of chips) chip.addEventListener('click', () => apply(chip.dataset.f, true));
-$('[data-print]')?.addEventListener('click', () => print());
 
 // The server already applied ?f=; this only matters for a cached copy.
 apply(new URLSearchParams(location.search).get('f') || 'all', false);
+
+// View only: no copying out of the sheet (printing is blanked in content.css).
+for (const type of ['copy', 'cut', 'contextmenu', 'dragstart']) {
+  $('.cs-body').addEventListener(type, (e) => e.preventDefault());
+}
+
+// Owners get the full sheet from the database, which checks their access.
+const { user } = await shell;
+if (user && $('[data-unlock]')) {
+  const { data } = await supabase.rpc('cheat_sheet_full');
+  if (data?.cards) {
+    $('.cs-cards').innerHTML = data.cards.map((c) => cardHtml(c, data.tags, false)).join('');
+    cards = $$('.cs-card');
+    const lockNote = $('[data-recap-lock]');
+    if (lockNote) lockNote.outerHTML = recapHtml(data.recap);
+    $('[data-unlock]').remove();
+    apply(new URLSearchParams(location.search).get('f') || 'all', false);
+  }
+}
