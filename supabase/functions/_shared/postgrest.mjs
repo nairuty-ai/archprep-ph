@@ -1,64 +1,45 @@
-/* supabase/functions/_shared/postgrest.mjs — the service-role read the admin
+/* supabase/functions/_shared/postgrest.mjs — the service-role call the admin
  * gate performs, expressed as pure functions.
  *
- * admin.ts needs exactly one database read: `profiles.is_admin` for the caller.
- * Building that request is URL construction and response interpretation, both of
- * which are pure, so they live here and are unit-tested under `node --test`
- * (tests/auth-gate.test.mjs). admin.ts keeps only the `fetch`.
- *
- * PostgREST is called over plain `fetch` rather than through supabase-js for the
- * same reason tests/helpers/clients.mjs does: this is a single-column, single-row
- * lookup, and a client library would be a runtime dependency added for one URL.
+ * admin.ts needs one answer: is this verified uid on the `admins` allowlist?
+ * The SQL function `public.is_admin(p_uid)` (0015, service role only) decides.
+ * Building the request and reading the response are pure, so they live here and
+ * are unit-tested under `node --test` (tests/auth-gate.test.mjs). admin.ts keeps
+ * only the `fetch`.
  */
 
 /** A Postgres uuid, the shape of both `auth.users.id` and `profiles.id`. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * URL reading `is_admin` for one profile.
- *
- * `select=is_admin` returns that column and no other: the gate has no business
- * seeing an email or a GCash number. The uid must already be a verified uuid —
- * it comes from `requireUser`, and anything else is a programming error here
- * rather than a request the caller could shape.
+ * The `is_admin` RPC for one uid. The uid must already be verified: it comes
+ * from `requireUser`, and anything else is a programming error here rather than
+ * a request the caller could shape.
  *
  * @param {string} supabaseUrl project URL
  * @param {string} uid verified user id
- * @returns {string} absolute PostgREST URL
+ * @returns {{ url: string, body: string }}
  */
-export function adminFlagQueryUrl(supabaseUrl, uid) {
+export function adminCheckRequest(supabaseUrl, uid) {
   if (typeof supabaseUrl !== 'string' || supabaseUrl.trim() === '') {
-    throw new TypeError('adminFlagQueryUrl requires the project URL');
+    throw new TypeError('adminCheckRequest requires the project URL');
   }
   if (typeof uid !== 'string' || !UUID.test(uid)) {
-    throw new TypeError('adminFlagQueryUrl requires a verified uuid');
+    throw new TypeError('adminCheckRequest requires a verified uuid');
   }
-
   const base = supabaseUrl.trim().replace(/\/+$/, '');
-  const query = new URLSearchParams({
-    select: 'is_admin',
-    id: `eq.${uid}`,
-    limit: '1',
-  });
-  return `${base}/rest/v1/profiles?${query.toString()}`;
+  return { url: `${base}/rest/v1/rpc/is_admin`, body: JSON.stringify({ p_uid: uid }) };
 }
 
 /**
- * Does this PostgREST body prove the caller is an admin?
- *
- * Strictly `true`, on a single row, and nothing else. An absent row, an empty
- * array, a null flag, and the string `"true"` all read as "not an admin", which
- * is Requirement 26 criterion 5's "false or the row is absent" answered the same
- * way in every case. Fail closed by construction: every path that is not an
- * explicit boolean `true` returns false.
+ * Does this RPC body prove the caller is an admin? Only the JSON value `true`;
+ * everything else fails closed.
  *
  * @param {unknown} body parsed JSON response body
  * @returns {boolean}
  */
-export function hasAdminTrue(body) {
-  const row = Array.isArray(body) ? body[0] : body;
-  if (typeof row !== 'object' || row === null) return false;
-  return row.is_admin === true;
+export function isAdminResult(body) {
+  return body === true;
 }
 
 /* -------------------------------------------------------------------------- */

@@ -5,9 +5,9 @@
  * Every `admin-*` function starts with this line and performs no privileged work
  * before it returns. Two properties make it worth its own module:
  *
- * 1. The flag is re-read from `profiles` on EVERY call, with the service role,
+ * 1. The `admins` allowlist is re-read on EVERY call, with the service role,
  *    and nothing is cached — not per process, not per request. Revoking an
- *    admin is an `update` on one row, and it has to take effect on the very next
+ *    admin is a `delete` of one row, and it has to take effect on the very next
  *    request rather than whenever a warm function instance happens to recycle.
  *
  * 2. An `is_admin` claim inside the token is never consulted. Requirement 26
@@ -24,7 +24,7 @@
 
 import { HttpError, configMissing } from "./http.ts";
 import { requireUser } from "./auth.ts";
-import { adminFlagQueryUrl, hasAdminTrue } from "./postgrest.mjs";
+import { adminCheckRequest, isAdminResult } from "./postgrest.mjs";
 
 /** Ceiling on the profile read, so a stalled database cannot hang the gate. */
 const ADMIN_READ_TIMEOUT_MS = 10_000;
@@ -40,11 +40,10 @@ function env(name: string): string | undefined {
 }
 
 /**
- * Read `profiles.is_admin` for one verified uid, with the service role.
+ * Ask `public.is_admin` about one verified uid, with the service role.
  *
- * The service role is required rather than incidental: Requirement 9 keeps
- * `is_admin` out of reach of client roles, so the caller's own token cannot read
- * its own flag. Requirement 26 criterion 6 names the same role for the writes
+ * The service role is required rather than incidental: `admins`
+ * and `is_admin()` are out of reach of client roles. Requirement 26 criterion 6 names the same role for the writes
  * that follow.
  *
  * Not exported. The uid it takes is always the output of `requireUser`, and
@@ -60,12 +59,15 @@ async function readAdminFlag(uid: string): Promise<boolean> {
 
   let response: Response;
   try {
-    response = await fetch(adminFlagQueryUrl(supabaseUrl, uid), {
-      method: "GET",
+    const check = adminCheckRequest(supabaseUrl, uid);
+    response = await fetch(check.url, {
+      method: "POST",
+      body: check.body,
       headers: {
         apikey: serviceRoleKey,
         Authorization: `Bearer ${serviceRoleKey}`,
         accept: "application/json",
+        "content-type": "application/json",
       },
       signal: AbortSignal.timeout(ADMIN_READ_TIMEOUT_MS),
     });
@@ -90,15 +92,15 @@ async function readAdminFlag(uid: string): Promise<boolean> {
     throw new HttpError("internal_error");
   }
 
-  return hasAdminTrue(body);
+  return isAdminResult(body);
 }
 
 /**
  * The verified user id of an admin caller.
  *
  * Throws `auth_required` (HTTP 401) for every token `requireUser` refuses, and
- * `not_admin` (HTTP 403) when the caller's `profiles.is_admin` is `false` or the
- * row is absent — Requirement 26 criterion 5, with zero writes performed on the
+ * `not_admin` (HTTP 403) when the caller's email is not
+ * on the `admins` allowlist — Requirement 26 criterion 5, with zero writes performed on the
  * way out because the gate runs before the handler's first write.
  *
  * ```ts

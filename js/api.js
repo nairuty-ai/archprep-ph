@@ -296,9 +296,8 @@ export const admin = {
   resolveIncident: (id)      => call('admin-incidents?action=resolve',  { method: 'POST', body: { incident_id: id } }),
 
   // Users
+  me:              ()        => call('admin-users?action=me'),
   listUsers:       (params)  => call(`admin-users${params ? '?' + new URLSearchParams(params) : ''}`),
-  grantAdmin:      (email)   => call('admin-users?action=grant-admin',  { method: 'POST', body: { email } }),
-  revokeAdmin:     (email)   => call('admin-users?action=revoke-admin', { method: 'POST', body: { email } }),
 
   // File uploads (multipart — handled separately)
   uploadThumbnail: (productId, file) => uploadFile('admin-products?action=upload-thumbnail', productId, file),

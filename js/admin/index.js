@@ -8,17 +8,12 @@ import { requireAdmin, initNav } from '../auth.js';
 import { $, el } from '../dom.js';
 import { renderLoading, renderError, toast } from '../states.js';
 
+// Only tabs that match the v2 schema. The v1 tabs (products, quizzes, questions,
+// enrollments, referrals, payouts, incidents, settings) wrote columns v2 dropped
+// and skipped its audit and refund rules; they return with the admin rebuild.
 const TABS = [
-  { id: 'products',    label: '📦 Products',    module: () => import('./products.js') },
-  { id: 'quizzes',     label: '📝 Quizzes',     module: () => import('./quizzes.js') },
-  { id: 'questions',   label: '❓ Questions',   module: () => import('./questions.js') },
-  { id: 'enrollments', label: '🎓 Enrollments', module: () => import('./enrollments.js') },
-  { id: 'referrals',   label: '🔗 Referrals',   module: () => import('./referrals.js') },
-  { id: 'payouts',     label: '💸 Payouts',     module: () => import('./payouts.js') },
-  { id: 'incidents',   label: '⚠️ Incidents',  module: () => import('./incidents.js') },
-  { id: 'settings',    label: '⚙️ Settings',    module: () => import('./settings.js') },
-  { id: 'content',     label: '📄 Content',     module: () => import('./content.js') },
-  { id: 'users',       label: '👥 Users',       module: () => import('./users.js') },
+  { id: 'content', label: '📄 Content', module: () => import('./content.js') },
+  { id: 'users',   label: '👥 Users',   module: () => import('./users.js') },
 ];
 
 // ---- helpers ---------------------------------------------------------------
@@ -99,7 +94,7 @@ function buildTabBar() {
 
 window.addEventListener('popstate', () => {
   const params = getParams();
-  const tabId = params.tab || TABS[0].id;
+  const tabId = TABS.some((t) => t.id === params.tab) ? params.tab : TABS[0].id;
   loadTab(tabId, params);
 });
 
@@ -111,7 +106,13 @@ window.addEventListener('popstate', () => {
   try {
     await requireAdmin();
   } catch (err) {
-    // Not admin — show access denied panel
+    if (err.code === 'auth_required' || err.message === 'redirect') return;
+    if (err.code !== 'not_admin') {
+      const portal = $('#admin-portal');
+      portal.hidden = false;
+      renderError($('#admin-panel'), err.message, () => location.reload());
+      return;
+    }
     const denied = $('#access-denied');
     if (denied) denied.hidden = false;
     return;
@@ -124,7 +125,7 @@ window.addEventListener('popstate', () => {
   buildTabBar();
 
   const params = getParams();
-  const tabId = params.tab || TABS[0].id;
+  const tabId = TABS.some((t) => t.id === params.tab) ? params.tab : TABS[0].id;
   loadTab(tabId, params);
 })();
 
