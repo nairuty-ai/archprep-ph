@@ -47,6 +47,9 @@ body.exam { margin: 0; min-height: 100dvh; background: var(--surface-2); }
 .ex-item li { padding: 9px 12px; border-radius: 8px; background: var(--surface-2); font-size: 15px; }
 .ex-item li.is-right { background: var(--success-bg); color: var(--success-text); font-weight: 600; }
 .ex-item li.is-wrong { background: var(--danger-bg); color: var(--danger-text); }
+.ex-desc { display: grid; gap: 8px; justify-items: start; }
+.ex-desc .ex-expl { justify-self: stretch; }
+.ex-expl[hidden] { display: none; }
 .ex-expl { font-size: 15px; line-height: 1.55; color: var(--text-2); background: var(--primary-soft); border-radius: 8px; padding: 10px 12px; }
 .ex-board { width: 100%; border-collapse: collapse; font-size: 15px; }
 .ex-board td { padding: 8px 6px; border-bottom: 1px solid var(--border); }

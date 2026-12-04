@@ -239,9 +239,22 @@ async function showResult(attemptId) {
         class: j === it.correct_index ? 'is-right' : j === it.choice ? 'is-wrong' : '',
         text: `${LETTERS[j]}. ${o}${j === it.choice ? '  ← your answer' : ''}${j === it.correct_index ? '  ✓ correct' : ''}`,
       }))),
-      it.explanation ? el('div', { class: 'ex-expl', text: it.explanation })
+      it.explanation ? description(it.explanation)
         : it.correct_index == null ? el('p', { class: 'small muted', text: 'Answer it in your next attempt to see the explanation.' }) : '')));
     if (!list.children.length) list.append(el('p', { class: 'muted', text: 'Nothing here.' }));
+  }
+
+  // The explanation stays folded under a "Description" button until asked for.
+  function description(text) {
+    const box = el('div', { class: 'ex-expl', text });
+    box.hidden = true;
+    const btn = el('button', { class: 'btn btn--secondary btn--sm', text: 'Description', attrs: { type: 'button', 'aria-expanded': 'false' } });
+    btn.onclick = () => {
+      box.hidden = !box.hidden;
+      btn.setAttribute('aria-expanded', String(!box.hidden));
+      btn.textContent = box.hidden ? 'Description' : 'Hide description';
+    };
+    return el('div', { class: 'ex-desc' }, btn, box);
   }
 
   const board = el('div');
