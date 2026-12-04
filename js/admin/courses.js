@@ -122,6 +122,8 @@ function form(box, c, type, { subjects }) {
   }
   if (c) {
     parts.push(mediaCard(c, () => {
+      // The first call comes before the page is on screen; nothing to swap yet.
+      if (!pub.isConnected) return;
       const fresh = publishCard(c, reload, save);
       pub.replaceWith(fresh);
       pub = fresh;
