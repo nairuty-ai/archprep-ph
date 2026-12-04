@@ -137,3 +137,6 @@ verify_jwt = true
 
 [functions.admin-material]
 verify_jwt = true
+
+[functions.exam]
+verify_jwt = true

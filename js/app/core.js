@@ -71,7 +71,7 @@ export function param(name) {
 
 // Student pages that exist. Until one does, its buttons say "Opening soon"
 // instead of leading to a missing page.
-const READY = { checkout: false, exam: false };
+const READY = { checkout: false };
 export const pageReady = (href) => READY[/^[a-z]+(?=\.html)/.exec(href)?.[0]] ?? true;
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exam — ArkiPrep</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/app.css" />
+  <link rel="stylesheet" href="css/exam.css" />
+  <script src="config.js"></script>
+</head>
+<body class="exam">
+  <div id="site-header" hidden></div>
+  <script src="js/app/chrome.js" data-active="learning"></script>
+  <header class="ex-top">
+    <a class="ex-back" id="ex-back" href="catalog.html" aria-label="Leave">←</a>
+    <strong id="ex-title">Exam</strong>
+    <span id="ex-save" class="ex-save" role="status"></span>
+    <span id="ex-timer" class="ex-timer" hidden></span>
+    <button type="button" class="btn btn--primary btn--sm" id="ex-submit" hidden>Submit</button>
+  </header>
+  <main id="main" class="ex-main" tabindex="-1"><p class="ex-msg" role="status">Loading…</p></main>
+  <script type="module" src="js/app/pages/exam.js"></script>
+</body>
+</html>

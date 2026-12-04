@@ -730,6 +730,46 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- Exam page reads (0033). Cora has no access to t-mock; Ana is given one.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  a uuid := '10000000-0000-0000-0000-000000000001';
+  c uuid := '10000000-0000-0000-0000-000000000003';
+  z uuid := '30000000-0000-0000-0000-000000000001';
+  i jsonb; s jsonb; l jsonb; r jsonb; att uuid;
+begin
+  update public.attempts set status = 'submitted', submitted_at = now() where user_id in (a, c) and status = 'in_progress';
+  update public.enrollments set status = 'ended', ended_at = now() where user_id = a and status = 'active';
+  insert into public.enrollments (user_id, product_id, source, access_mode, attempts_allowed)
+  values (a, '20000000-0000-0000-0000-000000000001', 'purchase', 'attempts', 2);
+  i := public.exam_info(c, z);
+  perform pg_temp.check('exam. no access: cannot start', i->>'can_start' = 'false' and i->>'questions' = '2');
+  i := public.exam_info(a, z);
+  perform pg_temp.check('exam. info: 2 attempts left', i->>'can_start' = 'true' and i->>'attempts_left' = '2');
+  s := public.start_attempt(a, z);
+  att := (s->>'attempt_id')::uuid;
+  l := public.exam_load(a, att);
+  perform pg_temp.check('exam. load hides the answers', l->>'status' = 'in_progress'
+    and jsonb_array_length(l->'questions') = 2 and l::text not like '%correct%' and l::text not like '%explanation%');
+  perform pg_temp.check('exam. others cannot load or review it',
+    pg_temp.try(format('select public.exam_load(%L, %L)', c, att)) = 'ATTEMPT_NOT_FOUND'
+    and pg_temp.try(format('select public.exam_review(%L, %L)', a, att)) = 'ATTEMPT_OPEN');
+  perform public.save_answers(a, att, jsonb_build_array(jsonb_build_object('question_id', '40000000-0000-0000-0000-000000000001', 'choice', 1, 'flagged', true)));
+  perform pg_temp.check('exam. saved answer comes back', public.exam_load(a, att)->'answers'->0->>'choice' = '1');
+  perform public.submit_attempt(att, a, false);
+  r := public.exam_review(a, att);
+  perform pg_temp.check('exam. review: answered item shows key, unanswered does not',
+    r->>'score' = '1' and r->'items'->0->>'correct' = 'true' and r->'items'->0->>'correct_index' = '1'
+    and r->'items'->1->'correct_index' = 'null'::jsonb and r->'items'->1->'explanation' = 'null'::jsonb);
+  i := public.exam_info(a, z);
+  perform pg_temp.check('exam. info after: 1 left, past result listed', i->>'attempts_left' = '1' and jsonb_array_length(i->'past') >= 1);
+  perform pg_temp.check('exam. clients cannot call these',
+    not has_function_privilege('authenticated', 'public.exam_review(uuid,uuid)', 'execute')
+    and not has_function_privilege('anon', 'public.exam_info(uuid,uuid)', 'execute'));
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- Security spot checks
 -- ---------------------------------------------------------------------------
 select pg_temp.check('sec. leaderboard callable by anon, shows display names only',
