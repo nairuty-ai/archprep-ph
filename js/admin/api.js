@@ -22,7 +22,7 @@ const MESSAGES = {
   TIME_INVALID: 'Enter how many minutes the exam runs, at least 1.',
   TEXT_TOO_LONG: 'One of the texts is too long. Shorten it and save again.',
   STATUS_INVALID: 'That status does not exist.',
-  NEEDS_FILE: 'Upload the reviewer PDF before you publish this course.',
+  NEEDS_FILE: 'Upload the reviewer file before you publish this course.',
   NEEDS_QUESTIONS: 'Add at least one question before you publish this course.',
   CHECKOUT_NOT_READY: 'The cheat sheet can be published once online payment is ready.',
   COURSE_IS_LIVE: 'Unpublish the course first, then delete it.',
@@ -50,6 +50,14 @@ const MESSAGES = {
   PASSWORD_NOT_SET: 'The password could not be saved. Try a longer or different one.',
   TOO_MANY_TRIES: 'Too many tries. Wait a few minutes and try again.',
   PASSWORD_CHANGE_REQUIRED: 'Choose your own password first. Reload the page.',
+  // Reviewer files
+  MATERIAL_PAGES: 'The pages of that file could not be read. Ask Claude to check the file.',
+  MATERIAL_TOO_BIG: 'That file is too large. The limit is 15 MB. Use smaller pictures.',
+  MATERIAL_UNSAFE: 'That file contains code that is not allowed. Ask Claude to check the file.',
+  MATERIAL_INCOMPLETE: 'Some pages did not arrive. Please upload the file again.',
+  MATERIAL_NOT_FOUND: 'That upload no longer exists. Please upload the file again.',
+  FREE_PAGES: 'Enter a number of free pages from 0 to 50.',
+  COPY_NOT_FOUND: 'No copy ID was found, or it does not belong to anyone.',
   // Coupons
   COUPON_CODE: 'The code needs 3 to 32 letters, numbers, - or _, without spaces.',
   COUPON_PERCENT: 'Enter a discount from 1 to 100 percent.',
@@ -142,6 +150,29 @@ export const adminApi = {
   saveCoupon: (id, data) => call('admin-coupons?action=save', { method: 'POST', body: { id, data } }),
   couponActive: (id, active) => call('admin-coupons?action=active', { method: 'POST', body: { id, active } }),
   deleteCoupon: (id) => call('admin-coupons?action=delete', { method: 'POST', body: { id } }),
+
+  // Reviewer files
+  materialInfo: (course) => call(`admin-material?action=info&course=${encodeURIComponent(course)}`),
+  setMaterial: (body) => call('admin-material?action=set', { method: 'POST', body }),
+  findCopy: (text) => call('admin-material?action=lookup', { method: 'POST', body: { text } }),
+  /** Pages go up in parts of about 1 MB; students switch only when all are in. */
+  async uploadMaterial(course, name, { css, pages }, progress) {
+    const post = (action, body) => call(`admin-material?action=${action}`, { method: 'POST', body });
+    const { version } = await post('start', { course, file: name, css, count: pages.length });
+    let part = [];
+    let size = 0;
+    for (const [i, p] of pages.entries()) {
+      part.push(p);
+      size += p.html.length;
+      if (size > 1e6 || part.length >= 40 || i === pages.length - 1) {
+        await post('put', { version, pages: part });
+        progress?.(i + 1, pages.length);
+        part = [];
+        size = 0;
+      }
+    }
+    return post('finish', { version });
+  },
 
   // Courses
   courses: () => call('admin-courses?action=list'),

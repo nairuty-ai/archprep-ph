@@ -2,7 +2,7 @@
 import { el, setBusy, toast } from '../app/core.js';
 
 export const TYPES = {
-  material: { label: 'Reviewer (PDF)', hint: 'A PDF students read online.', price: 49 },
+  material: { label: 'Reviewer', hint: 'An HTML file students read online.', price: 49 },
   quiz: { label: 'Quiz pack', hint: 'Practice questions for one subject.', price: 19, minutes: 60 },
   mock: { label: 'Full mock board', hint: 'One timed exam across all subjects.', price: 49, minutes: 300 },
   free: { label: 'Free quiz', hint: 'Free questions so people can try the site.', price: 0, minutes: 0 },

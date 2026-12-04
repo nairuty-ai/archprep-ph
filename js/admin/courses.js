@@ -1,6 +1,7 @@
 /* Admin → Courses: list, and one form per course. */
-import { el, thumb, peso, SUBJECT_LABEL } from '../app/core.js';
+import { el, thumb, peso, formatDate, toast, SUBJECT_LABEL } from '../app/core.js';
 import { adminApi } from './api.js';
+import { previewDoc, readMaterial } from './material.mjs';
 import { TYPES, area, button, clearError, field, input, run, select, setDirty, showError, statusPill } from './util.js';
 
 const go = (hash) => {
@@ -40,7 +41,7 @@ function list(box, courses) {
         el('h3', { text: c.title }),
         el('div', { class: 'small muted', text: [isCheat(c) ? 'Cheat sheet' : TYPES[c.type].label, subjectName(c.subject), peso(c.price_php),
           c.type !== 'material' ? `${c.live_questions} question${c.live_questions === 1 ? '' : 's'}${c.draft_questions ? ` + ${c.draft_questions} to check` : ''}`
-            : isCheat(c) ? null : (c.has_file ? `PDF uploaded${c.material_pages ? `, ${c.material_pages} pages` : ''}` : 'no PDF yet')].filter(Boolean).join(' · ') }),
+            : isCheat(c) ? null : (c.has_file ? `File uploaded${c.material_pages ? `, ${c.material_pages} pages` : ''}` : 'no file yet')].filter(Boolean).join(' · ') }),
         el('div', {}, statusPill(c.status))),
       el('div', { class: 'adm-row' },
         el('a', { class: 'btn btn--primary btn--sm', href: `#courses/${c.id}`, text: 'Edit', attrs: { 'aria-label': `Edit ${c.title}` } }),
@@ -51,15 +52,6 @@ function list(box, courses) {
 }
 
 // ---------------------------------------------------------------------------
-async function pageCount(file) {
-  try {
-    const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
-    const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-    return doc.numPages;
-  } catch { return 0; } // the count is only shown to students; the upload still works
-}
-
 /** Crop any photo to a 16:9 cover so nobody has to resize images. */
 async function makeCover(file) {
   let bmp;
@@ -118,11 +110,11 @@ function form(box, c, type, { subjects }) {
 
   const parts = [
     el('p', {}, el('a', { href: '#courses', text: '← All courses' })),
-    el('div', { class: 'adm-head' }, el('h1', { text: c ? c.title : `New ${t.label.toLowerCase().replace('pdf', 'PDF')}` }), c && statusPill(c.status)),
+    el('div', { class: 'adm-head' }, el('h1', { text: c ? c.title : `New ${t.label.toLowerCase()}` }), c && statusPill(c.status)),
   ];
   let pub = c && publishCard(c, reload, save);
   if (c) parts.push(pub);
-  body.append(el('div', { class: 'adm-bar' }, saveBtn, !c && el('span', { class: 'small muted', text: 'Next you add the ' + (exam ? 'questions' : 'PDF') + ' and a cover picture.' })));
+  body.append(el('div', { class: 'adm-bar' }, saveBtn, !c && el('span', { class: 'small muted', text: 'Next you add the ' + (exam ? 'questions' : 'reviewer file') + ' and a cover picture.' })));
   if (c && exam) {
     parts.push(el('section', { class: 'card adm-head' },
       el('div', {}, el('h2', { text: 'Questions' }), el('p', { class: 'muted', text: `${c.live_questions} in use${c.draft_questions ? `, ${c.draft_questions} waiting for your check` : ''}` })),
@@ -164,7 +156,7 @@ function publishCard(c, reload, save) {
   return el('section', { class: 'card adm-stack' },
     el('h2', { text: live ? 'This course is on the website' : 'Before it goes on the website' }),
     !live && el('ul', { class: 'adm-steps' }, step(true, 'Title and price'),
-      exam ? step(c.live_questions > 0, 'At least one question') : step(c.has_file, 'PDF uploaded'),
+      exam ? step(c.live_questions > 0, 'At least one question') : step(c.has_file, 'Reviewer file uploaded'),
       step(!!c.thumbnail_path, 'Cover picture (nice to have)')),
     el('div', { class: 'adm-row' }, act,
       live && el('a', { class: 'btn btn--outline btn--sm', href: `product.html?slug=${encodeURIComponent(c.slug)}`, text: 'See it on the website ↗', attrs: { target: '_blank', rel: 'noopener' } })));
@@ -196,13 +188,70 @@ function mediaCard(c, onChange) {
       picker(c.thumbnail_path ? 'Replace picture' : 'Choose a picture', 'image/*', async (file) => adminApi.upload(c.id, 'cover', await makeCover(file))),
       el('span', { class: 'small muted', text: 'Any photo works. It is cropped to fit.' }));
     if (c.type === 'material' && !isCheat(c)) {
-      pdf.replaceChildren(el('h2', { text: 'Reviewer PDF' }),
-        el('p', { text: c.has_file ? `✓ Uploaded${c.material_pages ? ` · ${c.material_pages} pages` : ''}` : 'Not uploaded yet.' }),
-        picker(c.has_file ? 'Replace PDF' : 'Choose a PDF', 'application/pdf', async (file) => adminApi.upload(c.id, 'file', file, await pageCount(file))),
-        el('span', { class: 'small muted', text: 'Up to 50 MB. From PowerPoint or Word: File → Save as PDF. Only paying students can open it.' }));
+      drawMaterial(pdf, c, refresh);
     }
     onChange?.();
   }
   draw();
   return el('section', { class: 'card adm-two' }, cover, pdf);
+}
+
+/** Reviewer file: choose, look through it, then upload. */
+async function drawMaterial(box, c, refresh) {
+  const head = el('h2', { text: 'Reviewer file' });
+  box.replaceChildren(head, el('p', { class: 'muted', text: 'Loading…' }));
+  let info;
+  try { info = await adminApi.materialInfo(c.id); } catch (err) { box.replaceChildren(head); showError(err); return; }
+
+  const pick = el('input', { attrs: { type: 'file', accept: '.html,.htm,text/html', hidden: true } });
+  const choose = button(info.current ? 'Replace file' : 'Choose an HTML file', 'btn--outline', () => pick.click());
+  pick.addEventListener('change', async () => {
+    const file = pick.files[0];
+    pick.value = '';
+    if (!file) return;
+    clearError();
+    const data = await run(choose, () => readMaterial(file));
+    if (data) preview(file, data);
+  });
+
+  const free = input(info.free_pages, { type: 'number', min: 0, max: 50, step: 1, inputmode: 'numeric', style: 'max-width:110px' });
+  const saveFree = button('Save', 'btn--outline', (e) => run(e.currentTarget, () => adminApi.setMaterial({ course: c.id, free: free.value === '' ? -1 : Number(free.value) }), 'Saved.'));
+  const old = info.versions.filter((v) => v.id !== info.current);
+
+  box.replaceChildren(head,
+    el('p', { text: info.current ? `✓ Uploaded · ${c.material_pages} pages` : 'Not uploaded yet.' }),
+    el('div', {}, choose, pick),
+    el('span', { class: 'small muted', text: 'One .html file up to 15 MB. Students must log in, read it online and cannot download it. Their name and email are added to every page, and a copyright notice comes after the first page.' }),
+    field('Free pages', el('div', { class: 'adm-row' }, free, saveFree), 'How many pages people can read before buying, after they log in. The notice does not count.'),
+    old.length > 0 && el('details', {}, el('summary', { text: 'Older files', style: 'cursor:pointer' }), ...old.map((v) => el('div', { class: 'adm-row', style: 'padding-top:8px' },
+      el('span', { class: 'small', text: `${v.file || 'File'} · ${v.pages} pages · ${formatDate(v.created_at)}` }),
+      button('Use this one again', 'btn--outline', async (e) => {
+        if (confirm('Students will see this older file. Continue?') && await run(e.currentTarget, () => adminApi.setMaterial({ course: c.id, version: v.id }), 'Changed.')) refresh();
+      })))));
+
+  function preview(file, data) {
+    let i = 0;
+    const label = el('span', { class: 'small' });
+    const view = el('div', { style: 'position:relative;overflow:auto;max-height:420px;border:1px solid var(--border-strong);background:#fff' });
+    const show = () => {
+      const p = data.pages[i];
+      label.textContent = `Page ${i + 1} of ${data.pages.length}${p.title ? ' · ' + p.title : ''}`;
+      const k = (view.clientWidth || 400) / p.w;
+      const frame = el('iframe', { attrs: { sandbox: '', title: 'Preview', width: p.w, height: p.h, scrolling: 'no', tabindex: '-1' }, style: `border:0;transform-origin:0 0;transform:scale(${k});position:absolute;left:0;top:0;pointer-events:none` });
+      frame.srcdoc = previewDoc(data.css, p);
+      view.replaceChildren(el('div', { style: `height:${Math.ceil(p.h * k)}px` }), frame);
+    };
+    const step = (d) => { i = Math.min(Math.max(i + d, 0), data.pages.length - 1); show(); };
+    const up = button(`Upload these ${data.pages.length} pages`, 'btn--primary', async (e) => {
+      clearError();
+      const ok = await run(e.currentTarget, () => adminApi.uploadMaterial(c.id, file.name, data, (n, of) => { label.textContent = `Uploading ${n} of ${of}…`; }));
+      setDirty(false);
+      if (ok) { toast(c.status === 'published' ? 'Uploaded. Students see it now.' : 'Uploaded.'); refresh(); }
+    });
+    setDirty(true);
+    box.replaceChildren(head, el('p', { text: 'Look through the pages. The grey text is a sample of the student’s mark.' }), view,
+      el('div', { class: 'adm-row' }, button('← Back', 'btn--outline', () => step(-1)), button('Next →', 'btn--outline', () => step(1)), label),
+      el('div', { class: 'adm-row' }, up, button('Cancel', 'btn--outline', () => { setDirty(false); drawMaterial(box, c, refresh); })));
+    show();
+  }
 }

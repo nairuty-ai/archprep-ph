@@ -71,7 +71,7 @@ export function param(name) {
 
 // Student pages that exist. Until one does, its buttons say "Opening soon"
 // instead of leading to a missing page.
-const READY = { checkout: false, exam: false, viewer: false };
+const READY = { checkout: false, exam: false };
 export const pageReady = (href) => READY[/^[a-z]+(?=\.html)/.exec(href)?.[0]] ?? true;
 
 // ---------------------------------------------------------------------------
@@ -136,7 +136,7 @@ export function thumb(product, cls = 'thumb') {
 
 const PRODUCT_COLS =
   'id,slug,type,subject,title,subtitle,description,price_php,thumbnail_path,includes,' +
-  'status,sort_order,access_mode,attempts_per_purchase,material_pages';
+  'status,sort_order,access_mode,attempts_per_purchase,material_pages,material_free_pages';
 
 export class ApiError extends Error {
   constructor(code, message, details = null) {

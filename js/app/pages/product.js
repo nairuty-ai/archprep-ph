@@ -97,6 +97,7 @@ async function render(product) {
       price: true,
       access: 'Access: ' + accessLine(product, settings),
       primary: ['Buy now', checkoutHref],
+      preview: product.type === 'material' && product.material_pages > 0 && product.material_free_pages > 0,
       trySample: !!sample && sample.id !== product.id,
     };
   }
@@ -105,7 +106,7 @@ async function render(product) {
     if (product.type === 'material') {
       return [
         product.material_pages ? `${product.material_pages} pages of reviewers (online viewer)` : 'Reviewer in the online viewer',
-        'Watermarked with your email · no downloads',
+        'Marked with your name and email · no downloads',
         accessLine(product, settings),
       ];
     }
@@ -190,6 +191,12 @@ async function render(product) {
       body.append(a);
     }
     if (s.price && product.type !== 'free') body.append(couponBox());
+    if (s.preview) {
+      const href = `viewer.html?product=${encodeURIComponent(product.slug)}`;
+      const a = el('a', { class: 'btn btn--secondary btn--block', href, text: `Read the first ${product.material_free_pages} pages free` });
+      a.addEventListener('click', (e) => { if (!user) { e.preventDefault(); goToLogin('start', href); } });
+      body.append(a);
+    }
     if (s.trySample) {
       body.append(el('a', {
         class: 'btn btn--secondary btn--block',

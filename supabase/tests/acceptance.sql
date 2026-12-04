@@ -665,6 +665,71 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- Reviewer pages (0032)
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-000000000009';
+  b uuid := '10000000-0000-0000-0000-000000000002';
+  c uuid := '10000000-0000-0000-0000-000000000003';
+  p uuid; v uuid; v2 uuid; j jsonb; i int;
+begin
+  insert into public.products (slug, type, subject, title, price_php, status, access_mode)
+  values ('t-html', 'material', 'A', 'HTML', 49, 'published', 'exam_date') returning id into p;
+  perform pg_temp.check('mat. no file yet: cannot open',
+    pg_temp.try(format('select public.material_open(%L, ''t-html'')', b)) = 'MATERIAL_NOT_FOUND');
+  v := (public.admin_material_start(o, p, 'm.html', 'p{}', 7)->>'version')::uuid;
+  perform public.admin_material_put(v, (select jsonb_agg(jsonb_build_object('n', g, 'title', 'T' || g, 'html', '<p>' || g || '</p>', 'w', 1920, 'h', 1080)) from generate_series(1, 6) g));
+  perform pg_temp.check('mat. an incomplete upload is refused',
+    pg_temp.try(format('select public.admin_material_finish(%L, %L)', o, v)) = 'MATERIAL_INCOMPLETE');
+  perform public.admin_material_put(v, '[{"n":7,"title":"T7","html":"<p>7</p>","w":1920,"h":1080}]');
+  perform public.admin_material_finish(o, v);
+  perform pg_temp.check('mat. finished upload is the current one',
+    (select material_version = v and material_pages = 7 and material_path is not null from public.products where id = p));
+  j := public.material_open(b, 't-html');
+  perform pg_temp.check('mat. preview: 5 free, contents, copy ID, notice not accepted',
+    j->>'access' = 'preview' and j->>'free_pages' = '5' and jsonb_array_length(j->'pages') = 7
+    and j->>'copy_id' ~ '^AP-' and j->>'accepted' = 'false');
+  perform pg_temp.check('mat. same copy ID next time, different for another student',
+    public.material_open(b, 't-html')->>'copy_id' = j->>'copy_id' and public.material_open(c, 't-html')->>'copy_id' <> j->>'copy_id');
+  perform pg_temp.check('mat. cover first, then the notice',
+    public.material_page(b, p, 1)->>'html' = '<p>1</p>'
+    and pg_temp.try(format('select public.material_page(%L, %L, 2)', b, p)) = 'NOTICE_REQUIRED');
+  perform public.material_accept(b, p);
+  perform pg_temp.check('mat. free pages end at 5',
+    public.material_page(b, p, 5)->>'copy_id' = j->>'copy_id'
+    and pg_temp.try(format('select public.material_page(%L, %L, 6)', b, p)) = 'NO_ACCESS');
+  insert into public.enrollments (user_id, product_id, source, access_mode, expires_at) values (b, p, 'purchase', 'exam_date', now() + interval '1 day');
+  perform pg_temp.check('mat. owner reads all, not beyond',
+    public.material_page(b, p, 7)->>'n' = '7' and pg_temp.try(format('select public.material_page(%L, %L, 8)', b, p)) = 'PAGE_NOT_FOUND');
+  update public.products set status = 'unpublished' where id = p;
+  perform pg_temp.check('mat. hidden course: owners keep it, others lose the preview',
+    public.material_page(b, p, 7)->>'n' = '7' and pg_temp.try(format('select public.material_page(%L, %L, 1)', c, p)) = 'MATERIAL_NOT_FOUND');
+  update public.enrollments set expires_at = now() - interval '1 minute' where user_id = b and product_id = p;
+  perform pg_temp.check('mat. access ends on expiry', pg_temp.try(format('select public.material_page(%L, %L, 7)', b, p)) = 'MATERIAL_NOT_FOUND');
+  update public.products set status = 'published' where id = p;
+  for i in 1..60 loop j := public.material_page(b, p, 1); end loop;
+  perform pg_temp.check('mat. speed limit, reported once',
+    j->>'limited' = 'true' and (select count(*) from public.audit_log where action = 'material_speed_limit') = 1);
+  j := public.admin_copy_lookup(o, lower(public.material_open(b, 't-html')->>'copy_id'));
+  perform pg_temp.check('mat. a leaked copy ID names its owner', j->>'email' = 'ben@test.ph'
+    and pg_temp.try(format('select public.admin_copy_lookup(%L, ''AP-0000-0000'')', o)) = 'COPY_NOT_FOUND');
+  v2 := (public.admin_material_start(o, p, 'm2.html', '', 1)->>'version')::uuid;
+  perform public.admin_material_put(v2, '[{"n":1,"title":"N","html":"<p>new</p>","w":900,"h":700}]');
+  perform public.admin_material_finish(o, v2);
+  perform public.admin_material_set(o, p, 0, v);
+  perform pg_temp.check('mat. replace, go back to the old one, switch preview off',
+    (select material_version = v and material_pages = 7 from public.products where id = p)
+    and jsonb_array_length(public.admin_material_info(p)->'versions') = 2
+    and pg_temp.try(format('select public.material_open(%L, ''t-html'')', c)) = 'MATERIAL_NOT_FOUND');
+  perform pg_temp.check('mat. clients cannot read pages or call these',
+    not has_table_privilege('authenticated', 'public.material_pages', 'select')
+    and not has_table_privilege('anon', 'public.material_copies', 'select')
+    and not has_function_privilege('authenticated', 'public.material_page(uuid,uuid,integer)', 'execute')
+    and not has_function_privilege('anon', 'public.admin_copy_lookup(uuid,text)', 'execute'));
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- Security spot checks
 -- ---------------------------------------------------------------------------
 select pg_temp.check('sec. leaderboard callable by anon, shows display names only',
