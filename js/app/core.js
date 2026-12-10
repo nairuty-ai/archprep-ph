@@ -82,6 +82,7 @@ export const TYPE_LABEL = {
 export const SUBJECT_LABEL = {
   A: 'Subject A',
   B: 'Subject B',
+  C: 'Subject C',
   ALL: 'Subjects A + B',
 };
 

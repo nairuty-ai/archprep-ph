@@ -14,7 +14,7 @@ const state = {
   q: (param('q') || '').trim().toLowerCase(),
 };
 const subjectParam = param('subject');
-if (subjectParam === 'A' || subjectParam === 'B') {
+if (['A', 'B', 'C'].includes(subjectParam)) {
   for (const box of $$('input[name="subject"]')) box.checked = box.value === subjectParam;
 }
 
@@ -64,7 +64,7 @@ function render() {
   list.removeAttribute('aria-busy');
   const scope = state.q ? ` for “${state.q}”` : '';
   $('#result-count').textContent =
-    `${shown.length} result${shown.length === 1 ? '' : 's'}${scope} · Subjects A & B · access length shown on each course`;
+    `${shown.length} result${shown.length === 1 ? '' : 's'}${scope} · Subjects A, B & C · access length shown on each course`;
 
   if (!shown.length) {
     list.replaceChildren(stateCard({

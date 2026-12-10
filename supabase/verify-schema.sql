@@ -67,7 +67,7 @@ create or replace function pg_temp.v2_tables() returns text[] language sql immut
     'balance_ledger','bank_deposits','consents','content_page_versions','content_pages',
     'coupon_reservations','coupons','enrollments','incidents','issues','job_interests','orders','outbox','pack_quizzes',
     'payment_events','payouts','products','profiles','questions','quizzes',
-    'referrals','sessions','settings']::text[];
+    'referrals','sessions','settings','topics']::text[];
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -149,7 +149,8 @@ select pg_temp.chk('E. policies', 'exact policy inventory',
   || 'quizzes.quizzes_select_published:SELECT:anon+authenticated|'
   || 'referrals.referrals_select_own:SELECT:authenticated|'
   || 'sessions.sessions_select_own:SELECT:authenticated|'
-  || 'settings.settings_select_display_safe:SELECT:anon+authenticated',
+  || 'settings.settings_select_display_safe:SELECT:anon+authenticated|'
+  || 'topics.topics_select_all:SELECT:anon+authenticated',
   (select string_agg(tablename || '.' || policyname || ':' || cmd || ':'
                      || array_to_string(array(select unnest(roles) order by 1), '+'),
                      '|' order by tablename, policyname)
@@ -199,7 +200,9 @@ begin
       ('content_pages',   'anon',          null),
       ('content_pages',   'authenticated', null),
       ('content_page_versions', 'anon',    '(none)'),
-      ('content_page_versions', 'authenticated', '(none)')
+      ('content_page_versions', 'authenticated', '(none)'),
+      ('topics',          'anon',          null),
+      ('topics',          'authenticated', null)
     ) v(tbl, role, expected)
   loop
     perform pg_temp.chk('F. select columns', format('%s readable by %s', r.tbl, r.role),

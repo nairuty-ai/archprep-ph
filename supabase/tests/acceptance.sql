@@ -444,6 +444,48 @@ select pg_temp.check('sec. audit_log is append-only even for the owner',
   pg_temp.try('delete from public.audit_log') = 'audit_log is append-only');
 
 -- ---------------------------------------------------------------------------
+-- Subject C and topics (0027)
+-- ---------------------------------------------------------------------------
+do $$
+declare v_a uuid; v_r jsonb;
+begin
+  insert into public.products (id, slug, type, subject, title, price_php, status, access_mode) values
+    ('20000000-0000-0000-0000-000000000021', 't-free-c', 'free', 'C', 'Subject C Sampler', 0, 'published', 'unlimited');
+  insert into public.quizzes (id, slug, title, subject, time_limit_sec, status) values
+    ('30000000-0000-0000-0000-000000000021', 't-quiz-c', 'Subject C Sampler', 'C', 600, 'published');
+  insert into public.pack_quizzes (product_id, quiz_id) values
+    ('20000000-0000-0000-0000-000000000021', '30000000-0000-0000-0000-000000000021');
+  insert into public.questions (id, quiz_id, question_number, question_text, options, correct_index, subject, topic_code) values
+    ('40000000-0000-0000-0000-000000000021', '30000000-0000-0000-0000-000000000021', 1, 'Q1', '["a","b"]', 0, 'C', 'C-BLD-01'),
+    ('40000000-0000-0000-0000-000000000022', '30000000-0000-0000-0000-000000000021', 2, 'Q2', '["a","b"]', 0, null, null);
+
+  perform pg_temp.check('topics. 54 codes: A 24, B 17, C 13',
+    (select count(*) filter (where subject = 'A') = 24 and count(*) filter (where subject = 'B') = 17
+        and count(*) filter (where subject = 'C') = 13 from public.topics));
+  perform pg_temp.check('topics. unknown code refused',
+    pg_temp.try($q$update public.questions set topic_code = 'C-BLD-99' where id = '40000000-0000-0000-0000-000000000021'$q$) like '%questions_topic_code_fkey%');
+  perform pg_temp.check('topics. code from another subject refused',
+    pg_temp.try($q$update public.questions set topic_code = 'A-HIS-01' where id = '40000000-0000-0000-0000-000000000021'$q$) like '%questions_topic_code_fkey%');
+  perform pg_temp.check('topics. code without a subject refused',
+    pg_temp.try($q$update public.questions set topic_code = 'C-BLD-01' where id = '40000000-0000-0000-0000-000000000022'$q$) like '%questions_topic_needs_subject_check%');
+  perform pg_temp.check('topics. clients read but cannot write',
+    has_table_privilege('anon', 'public.topics', 'select')
+    and not has_table_privilege('authenticated', 'public.topics', 'insert')
+    and not has_table_privilege('authenticated', 'public.topics', 'update'));
+
+  -- Ben may have an attempt open from an earlier check; close it first.
+  perform public.submit_attempt(id, user_id) from public.attempts
+    where user_id = '10000000-0000-0000-0000-000000000002' and status = 'in_progress';
+  v_a := (public.start_attempt('10000000-0000-0000-0000-000000000002',
+            '30000000-0000-0000-0000-000000000021')->>'attempt_id')::uuid;
+  perform public.save_answers('10000000-0000-0000-0000-000000000002', v_a,
+    '[{"question_id":"40000000-0000-0000-0000-000000000021","choice":0}]');
+  v_r := public.submit_attempt(v_a, '10000000-0000-0000-0000-000000000002');
+  perform pg_temp.check('subject C. scored as C, incl. fallback to the quiz subject',
+    v_r->'breakdown' = '{"C":{"correct":1,"total":2}}'::jsonb, v_r::text);
+end $$;
+
+-- ---------------------------------------------------------------------------
 select n, case when ok then 'PASS' else 'FAIL' end as result, name, detail from t_results order by n;
 do $$
 declare v_fail int;
