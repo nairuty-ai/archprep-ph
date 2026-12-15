@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { scoreVerdict } from '../js/app/content/gwa.mjs';
+import { scoreVerdict } from '../web/js/app/content/gwa.mjs';
 
 const guide = JSON.parse(readFileSync(new URL('../content/ale-guide.json', import.meta.url), 'utf8'));
 const preset = (label) => guide.calculatorPresets.find((p) => p.label === label);

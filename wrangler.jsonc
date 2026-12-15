@@ -1,6 +1,6 @@
 // Cloudflare Workers deploy config: the site is static files served as Worker
-// assets, no build step. Everything under the repo root is uploaded except
-// what .assetsignore lists (docs, backend, tests, tooling).
+// assets, no build step. Only web/ is uploaded, so docs, the backend, tests and
+// secrets in the rest of the repo can never be served.
 //
 // worker/index.js runs only for the content routes (/ale-guide…), which it
 // server-renders from Supabase; every other request is served straight from
@@ -10,7 +10,7 @@
   "main": "worker/index.js",
   "compatibility_date": "2025-09-01",
   "assets": {
-    "directory": "./",
+    "directory": "./web",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
     "run_worker_first": ["/ale-guide", "/ale-guide/*", "/ale-guide.html"]

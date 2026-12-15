@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FAQ, terms &amp; privacy — ArkiPrep</title>
+  <meta name="description" content="How ArkiPrep works: accounts, payments, access length, refunds, referrals and privacy." />
+  <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="config.js"></script>
+  <script>
+    // Motion layer (js/app/motion.js): pre-animation states apply only under
+    // this class, and only when the visitor hasn't asked for reduced motion.
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('motion-ready');
+  </script>
+</head>
+<body>
+  <div id="site-header"></div>
+  <script src="js/app/chrome.js"></script>
+
+  <main id="main">
+    <div class="wrap wrap--mid page-pad doc-layout">
+      <nav class="doc-tabs" aria-label="Help topics">
+        <a href="#faq" data-tab="faq">FAQ</a>
+        <a href="#terms" data-tab="terms">Terms &amp; refunds</a>
+        <a href="#privacy" data-tab="privacy">Privacy</a>
+      </nav>
+
+      <div class="stack gap-20">
+        <section class="stack gap-20" data-doc="faq" aria-labelledby="faq-title">
+          <div class="stack gap-6">
+            <h1 class="page-title" id="faq-title">Frequently asked questions</h1>
+            <p class="small muted">Updated Nov 2026</p>
+          </div>
+          <div class="accordion">
+            <details open><summary>Do I need an account?</summary><p>You can browse without one. To buy, open a reviewer or take any quiz (including free ones), log in with a 6-digit code sent to your email. No password. We don’t keep you signed in, so each visit needs a new code.</p></details>
+            <details><summary>How do I pay?</summary><p>GCash, Maya or QR Ph through PayMongo unlock your course instantly. You can also deposit to BDO, BPI, Metrobank, UnionBank or Landbank and upload your proof; we approve deposits within 24 hours.</p></details>
+            <details><summary>How long do I have access?</summary><p>Materials: until the next ALE date set by our admin. Quiz packs and the full mock board: 2 attempts each. After both are used, buy again for 2 more.</p></details>
+            <details><summary>Can I download the reviewers?</summary><p>No. Reviewers open in our online viewer, watermarked with your email. This keeps prices low by protecting the material from sharing.</p></details>
+            <details><summary>Can I use more than one device?</summary><p>One active session at a time. Closing the browser or 30 minutes idle ends it. If a session is stuck on another device, ask our admin to end it.</p></details>
+            <details><summary>Which ALE subjects are covered?</summary><p>Subjects A and B. Subject C (Architectural Design &amp; Site Planning) is not offered yet.</p></details>
+            <details><summary>How do referrals work?</summary><p>Share your personal link. When a friend buys a course through it, you earn a cash reward once their payment is confirmed, and you can cash out to GCash. Coupons still work for your friends. Rewards, limits and payout rules are in the <a href="faq.html#referral-terms">Referral program terms</a>.</p></details>
+            <details><summary>Is my name shown publicly?</summary><p>Yes. Leaderboards are public and show your display name and best score. You can change your display name in Account.</p></details>
+          </div>
+        </section>
+
+        <section class="stack gap-20" data-doc="terms" aria-labelledby="terms-title" hidden>
+          <div class="stack gap-6">
+            <h1 class="page-title" id="terms-title">Terms &amp; refund policy</h1>
+            <p class="small muted">Effective Nov 1, 2026</p>
+          </div>
+          <div class="accordion">
+            <details open><summary>All sales are final</summary><p>Because content is available immediately after purchase, we do not offer refunds for change of mind, unused courses or exam results.</p></details>
+            <details><summary>When we do refund</summary><p>Failed payments where money was deducted, and duplicate charges for the same order. These are refunded to your original payment method (GCash, Maya, QR Ph source, or bank account for deposits).</p></details>
+            <details><summary>How to request</summary><p>Go to Account → Report a payment problem, choose the order and attach a screenshot. We review within 24 hours; refunds arrive in 3–5 banking days.</p></details>
+            <details><summary>Account sharing</summary><p>Accounts are personal. One active device per account. Sharing or redistributing material may lead to suspension without refund.</p></details>
+            <details id="referral-terms"><summary>Referral program terms</summary>
+              <div class="stack gap-8">
+                <p>By sharing your ArkiPrep referral link you agree to these terms.</p>
+                <ul style="margin:0;padding-left:20px;line-height:1.6">
+                  <li><strong>Commission:</strong> ₱<span data-setting="referral_amount">9</span> for each paid Subject reviewer or full mock board (₱49 courses) and ₱<span data-setting="referral_amount_quiz">5</span> for each paid quiz pack bought through your link.</li>
+                  <li><strong>Paid purchases only:</strong> a commission is earned only after the referred student completes and pays for the purchase. Sign-ups, free quizzes and the free diagnostic earn nothing.</li>
+                  <li>The purchase must be made within 30 days of your friend opening your link. Buying through your own link does not count.</li>
+                  <li>Commissions for orders later refunded as failed or duplicate payments are cancelled.</li>
+                  <li><strong>Cash-out:</strong> you can request a GCash payout once your balance reaches ₱<span data-setting="payout_threshold">100</span>.</li>
+                  <li>ArkiPrep may change commission amounts or end the program; rewards already earned are kept.</li>
+                </ul>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <section class="stack gap-20" data-doc="privacy" aria-labelledby="privacy-title" hidden>
+          <div class="stack gap-6">
+            <h1 class="page-title" id="privacy-title">Privacy notice</h1>
+            <p class="small muted">Compliant with the Data Privacy Act of 2012 (RA 10173)</p>
+          </div>
+          <div class="accordion">
+            <details open><summary>What we collect</summary><p>Your email, display name, mobile/GCash number (only for referral cash-outs), purchases, quiz attempts and your active session. For reviewers: your personal copy ID, when you accepted the copyright notice, and how fast pages are opened. Your name, email and copy ID are placed on the pages you read.</p></details>
+            <details><summary>Why</summary><p>To log you in, deliver what you bought, grade quizzes, show leaderboards, pay referral rewards and prevent account sharing.</p></details>
+            <details><summary>Public information</summary><p>Your display name and best scores appear on public leaderboards.</p></details>
+            <details><summary>Payments</summary><p>Card and wallet details are handled by PayMongo; we never see or store them. Bank deposit proofs are stored privately and seen only by our admin.</p></details>
+            <details><summary>Your rights</summary><p>You can request a copy or deletion of your data by emailing <span class="contact-email">rehinaneel@gmail.com</span>.</p></details>
+          </div>
+        </section>
+
+        <div class="card row gap-16 wrap-flex" id="contact" style="justify-content:space-between">
+          <div>
+            <div style="font-weight:800;font-size:16px">Still need help?</div>
+            <div class="small" style="font-size:14px;color:var(--text-2)">Email <a class="contact-email" href="mailto:rehinaneel@gmail.com">rehinaneel@gmail.com</a>. We reply within 24 hours.</div>
+          </div>
+          <a class="btn btn--secondary btn--sm" id="report-payment" href="mailto:rehinaneel@gmail.com?subject=Payment%20problem">Report a payment problem</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="site-footer"></div>
+  <script type="module" src="js/app/pages/faq.js"></script>
+</body>
+</html>

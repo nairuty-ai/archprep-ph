@@ -18,9 +18,9 @@
  * 404 page.
  */
 
-import { renderGuidePage, renderCheatPage, normaliseFilter, siteOrigin } from '../js/app/content/render.mjs';
-import { CHEAT_PRODUCT, lockSheet } from '../js/app/content/lock.mjs';
-import { courseResolver } from '../js/app/content/courses.mjs';
+import { renderGuidePage, renderCheatPage, normaliseFilter, siteOrigin } from '../web/js/app/content/render.mjs';
+import { CHEAT_PRODUCT, lockSheet } from '../web/js/app/content/lock.mjs';
+import { courseResolver } from '../web/js/app/content/courses.mjs';
 
 const FRESH_SECONDS = 60;
 const STALE_SECONDS = 86400;

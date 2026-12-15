@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { handle } from '../../worker/index.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const site = root + 'web/'; // what Cloudflare serves (wrangler.jsonc assets.directory)
 const port = Number(process.argv[2]) || 8099;
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -28,11 +29,11 @@ async function asset(pathname) {
   if (p.endsWith('/')) p += 'index.html';
   for (const candidate of [p, `${p}.html`]) {
     try {
-      const body = await readFile(root + candidate.replace(/^\//, ''));
+      const body = await readFile(site + candidate.replace(/^\//, ''));
       return new Response(body, { status: 200, headers: { 'content-type': TYPES[extname(candidate)] || 'application/octet-stream' } });
     } catch { /* try next */ }
   }
-  return new Response(await readFile(root + '404.html'), { status: 404, headers: { 'content-type': TYPES['.html'] } });
+  return new Response(await readFile(site + '404.html'), { status: 404, headers: { 'content-type': TYPES['.html'] } });
 }
 
 const env = {

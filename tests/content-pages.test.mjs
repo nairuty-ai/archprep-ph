@@ -7,10 +7,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { validatePage } from '../js/app/content/schema.mjs';
-import { renderGuidePage, renderCheatPage, cheatCount, siteOrigin, monthLabel, GUIDE_DISCLAIMER } from '../js/app/content/render.mjs';
-import { courseResolver } from '../js/app/content/courses.mjs';
-import { lockSheet } from '../js/app/content/lock.mjs';
+import { validatePage } from '../web/js/app/content/schema.mjs';
+import { renderGuidePage, renderCheatPage, cheatCount, siteOrigin, monthLabel, GUIDE_DISCLAIMER } from '../web/js/app/content/render.mjs';
+import { courseResolver } from '../web/js/app/content/courses.mjs';
+import { lockSheet } from '../web/js/app/content/lock.mjs';
 import { handle, matchRoute } from '../worker/index.js';
 
 const root = new URL('../', import.meta.url);
@@ -66,7 +66,7 @@ test('schema catches typos, wrong types and missing fields with a path', () => {
 
 test('the Edge Function copy of the schema is identical to the original', () => {
   const copy = read('supabase/functions/_shared/content-schema.mjs');
-  const original = read('js/app/content/schema.mjs');
+  const original = read('web/js/app/content/schema.mjs');
   assert.ok(copy.endsWith(original), 'copy js/app/content/schema.mjs into supabase/functions/_shared/content-schema.mjs');
 });
 

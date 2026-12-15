@@ -1,0 +1,7 @@
+# Retired v1 pages: send old bookmarks and search results to their v2 pages.
+/materials        /catalog      301
+/materials.html   /catalog      301
+/quizzes          /catalog      301
+/quizzes.html     /catalog      301
+/thank-you        /my-learning  301
+/thank-you.html   /my-learning  301

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTable, readQuestions } from '../js/admin/import.mjs';
+import { parseTable, readQuestions } from '../web/js/admin/import.mjs';
 
 test('pasted spreadsheet rows (tabs), with and without a header', () => {
   const row = 'Which order is plain?\tDoric\tIonic\tCorinthian\tComposite\tA\tPlain capital\tGreek\tA';
