@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { validatePage } from '../js/app/content/schema.mjs';
 import { renderGuidePage, renderCheatPage, cheatCount, siteOrigin, monthLabel, GUIDE_DISCLAIMER } from '../js/app/content/render.mjs';
 import { courseResolver } from '../js/app/content/courses.mjs';
+import { lockSheet } from '../js/app/content/lock.mjs';
 import { handle, matchRoute } from '../worker/index.js';
 
 const root = new URL('../', import.meta.url);
@@ -125,7 +126,7 @@ test('cheat sheet: filter, count, tail panels, print footer', () => {
   assert.match(all, /data-f="all" aria-pressed="true"/);
   assert.ok(all.includes(`data-cs-count aria-live="polite">${cheatCount(cheat.cards, 'all')}</span>`));
   assert.match(all, /<div class="cs-tail" data-tail>/);
-  assert.ok(all.includes('arkiprep.com/ale-guide/cheat-sheet · Study aid only'));
+  assert.ok(!all.includes('data-print') && all.includes('online viewing only'));
   assert.equal((all.match(/<article class="cs-card"[^>]* hidden>/g) || []).length, 0);
 
   const a = renderCheatPage(cheat, CTX, 'A');
@@ -208,6 +209,7 @@ function fakeSupabase(flag, calls = []) {
     const table = u.pathname.split('/').pop();
     let body;
     if (table === 'settings') body = [{ key: 'content_pages_enabled', value: flag }, { key: 'site_domain', value: 'arkiprep.com' }];
+    else if (table === 'cheat_sheet_public') body = flag === 'on' ? { json: lockSheet(cheat), updated_at: '2026-11-20T00:00:00Z' } : null;
     else if (table === 'content_pages') {
       const slug = u.searchParams.get('slug').replace('eq.', '');
       // RLS: no rows while the flag is off
@@ -262,7 +264,7 @@ test('worker: cached copy is reused; a stale copy covers a Supabase outage', asy
   await handle(new Request('https://s.test/ale-guide'), env, { fetch: fakeSupabase('on', calls), cache });
   assert.equal(calls.length, n, 'second request served from cache');
 
-  store.delete('https://s.test/ale-guide'); // fresh copy expired
+  store.delete('https://s.test/ale-guide?v=2'); // fresh copy expired
   const down = async () => { throw new Error('offline'); };
   const res = await handle(new Request('https://s.test/ale-guide'), env, { fetch: down, cache });
   assert.equal(res.status, 200);
@@ -270,4 +272,22 @@ test('worker: cached copy is reused; a stale copy covers a Supabase outage', asy
 
   const none = await handle(new Request('https://s.test/ale-guide/cheat-sheet'), env, { fetch: down, cache: null });
   assert.equal(none.status, 503);
+});
+
+test('worker never sends locked facts, with or without migration 0028', async () => {
+  const before = async (url, init) => (String(url).includes('/rpc/') ? new Response('{}', { status: 404 }) : fakeSupabase('on')(url, init));
+  for (const fetch of [fakeSupabase('on'), before]) {
+    const res = await handle(new Request('https://s.test/ale-guide/cheat-sheet'), fakeEnv(), { fetch, cache: null });
+    const html = await res.text();
+    assert.ok(html.includes('Unlock the other half') && html.includes('Opening soon'));
+    assert.ok(html.includes('Weighted average ≥ 70%'), 'free half shown');
+    for (const secret of ['Strong in compression, weak in tension', 'Percentage of site occupancy', cheat.recap[10]]) assert.ok(!html.includes(secret), secret);
+  }
+});
+
+test('lockSheet keeps Exam rules and Subject A only, and the totals', () => {
+  const l = lockSheet(cheat);
+  assert.deepEqual([...new Set(l.cards.filter((c) => !c.locked).map((c) => c.tag))].sort(), ['A', 'X']);
+  assert.equal(cheatCount(l.cards, 'all'), cheatCount(cheat.cards, 'all'));
+  assert.deepEqual(lockSheet(l), l);
 });

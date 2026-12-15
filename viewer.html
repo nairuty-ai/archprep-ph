@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reviewer — ArkiPrep</title>
+  <meta name="robots" content="noindex, noarchive" />
+  <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/app.css" />
+  <link rel="stylesheet" href="css/reader.css" />
+  <script src="config.js"></script>
+</head>
+<body class="reader">
+  <!-- The chrome is not drawn here: the reader uses the whole screen. -->
+  <div id="site-header" hidden></div>
+  <script src="js/app/chrome.js" data-active="learning"></script>
+  <header class="rd-top">
+    <a id="rd-back" class="rd-btn" href="catalog.html" aria-label="Back to the course">←</a>
+    <strong id="rd-title">Reviewer</strong>
+    <button type="button" class="rd-btn" id="rd-menu" aria-expanded="false" aria-controls="rd-toc">Contents</button>
+  </header>
+  <nav id="rd-toc" aria-label="Contents" hidden></nav>
+  <main id="main" class="rd-stage" tabindex="-1"><p class="rd-msg" role="status">Opening…</p></main>
+  <aside id="rd-notes" aria-label="Notes" hidden></aside>
+  <footer class="rd-bar">
+    <button type="button" class="rd-btn" id="rd-prev" aria-label="Previous page">←</button>
+    <span id="rd-count" aria-live="polite"></span>
+    <button type="button" class="rd-btn" id="rd-next" aria-label="Next page">→</button>
+    <span class="rd-space"></span>
+    <button type="button" class="rd-btn" id="rd-note" aria-pressed="false">Notes</button>
+    <button type="button" class="rd-btn" id="rd-out" aria-label="Zoom out">−</button>
+    <button type="button" class="rd-btn" id="rd-in" aria-label="Zoom in">+</button>
+    <button type="button" class="rd-btn" id="rd-full">Full screen</button>
+  </footer>
+  <div class="rd-shield" hidden><p>Paused. Click here to continue reading.</p></div>
+  <p class="rd-print">This reviewer cannot be printed.</p>
+  <script type="module" src="js/app/pages/viewer.js"></script>
+</body>
+</html>

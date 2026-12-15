@@ -24,3 +24,6 @@ supabase/.temp/
 # Temp/scratch files
 _*.py
 _*.js
+
+# Paid reviewer files: uploaded in the admin portal, never in this public repo
+/materials/

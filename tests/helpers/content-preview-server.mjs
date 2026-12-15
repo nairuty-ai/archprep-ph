@@ -44,6 +44,7 @@ const fakeFetch = async (url) => {
   const table = u.pathname.split('/').pop();
   let body = [];
   if (table === 'settings') body = [{ key: 'content_pages_enabled', value: flag }, { key: 'site_domain', value: process.env.SITE_DOMAIN || '' }];
+  if (table === 'cheat_sheet_public') return new Response('{}', { status: 404 });
   if (table === 'content_pages' && flag === 'on') {
     const slug = u.searchParams.get('slug').replace('eq.', '');
     body = [{ slug, json: slug === 'ale-guide' ? guide : cheat, updated_at: '2026-11-25T00:00:00Z' }];

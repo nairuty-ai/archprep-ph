@@ -46,7 +46,8 @@ export async function mountShell({ active = chrome.active, requireAuth = false, 
 
   // First login is signup: finish it before using the site.
   // Cloudflare serves page.html at /page, so match both forms.
-  if (user && profile && !profile.signup_completed_at && !/\/login(\.html)?$/.test(location.pathname)) {
+  // (Not inside the admin preview frame.)
+  if (user && window.top === window && profile && !profile.signup_completed_at && !/\/login(\.html)?$/.test(location.pathname)) {
     location.href = 'login.html?step=signup';
     return new Promise(() => {});
   }

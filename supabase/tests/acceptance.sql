@@ -395,8 +395,27 @@ begin
   set local role anon;
   select count(*) into v_n_anon from public.content_pages;
   reset role;
-  perform pg_temp.check('content. anon reads both pages once the flag is on', v_n_anon = 2);
+  perform pg_temp.check('content. anon reads the guide, not the cheat sheet row, once the flag is on', v_n_anon = 1);
+  perform pg_temp.check('cheat. public half has no B/C facts or recap',
+    (select jsonb_array_length(j->'recap') = 0 and j::text not like '%weak in tension%' and j::text like '%Weighted average%'
+       from (select public.cheat_sheet_public()->'json' j) x));
   update public.settings set value = 'off' where key = 'content_pages_enabled';
+  perform pg_temp.check('cheat. nothing public while the flag is off', public.cheat_sheet_public() is null);
+  perform set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000003', true);
+  perform set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000003"}', true);
+  delete from public.attempts where user_id = '10000000-0000-0000-0000-000000000003';
+  update public.enrollments set status = 'revoked' where user_id = '10000000-0000-0000-0000-000000000003';
+  perform pg_temp.check('cheat. no enrollment, no full sheet',
+    pg_temp.try('select public.cheat_sheet_full()') = 'NO_ACCESS');
+  insert into public.enrollments (user_id, product_id, source, access_mode, expires_at)
+  values ('10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000002', 'purchase', 'exam_date', now() + interval '1 day');
+  perform pg_temp.check('cheat. a reviewer unlocks the full sheet',
+    public.cheat_sheet_full()::text like '%weak in tension%');
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.check('cheat. 13 pesos, draft, no commission',
+    (select price_php = 13 and status = 'draft' and public.referral_reward_for(id, 13) = 0
+       from public.products where slug = 'ale-cheat-sheet'));
 
   select count(*) into v_audit from public.audit_log where area = 'content';
   for i in 1..12 loop
@@ -428,6 +447,326 @@ begin
     and not has_table_privilege('authenticated', 'public.content_pages', 'insert')
     and not has_table_privilege('anon', 'public.content_page_versions', 'select')
     and not has_function_privilege('authenticated', 'public.content_page_save(text,jsonb,uuid,text,timestamptz,text,jsonb)', 'execute'));
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Admin portal: courses, questions and site text (0029, BACKEND_RULES §1, §8, §11)
+-- ---------------------------------------------------------------------------
+-- create a quiz course
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"quiz","subject":"A","title":"Subject A Quiz Pack","price_php":"19","time_limit_min":"30","includes":["Explanations"]}')->>'id' as qid \gset
+select pg_temp.check('quiz course created with its quiz + pack', (select count(*) from products where id=:'qid'::uuid and type='quiz' and status='draft' and access_mode='attempts' and attempts_per_purchase=2)=1
+  and (select count(*) from pack_quizzes where product_id=:'qid'::uuid)=1
+  and (select time_limit_sec from quizzes where id=public.admin_course_quiz(:'qid'::uuid))=1800);
+select pg_temp.check('slug auto + unique', (select slug from products where id=:'qid'::uuid)='subject-a-quiz-pack');
+select pg_temp.check('validation refuses bad input',
+  pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"A","title":"ab","price_php":"19","time_limit_min":"5"}'')')='TITLE_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"ALL","title":"Okay title","price_php":"19","time_limit_min":"5"}'')')='SUBJECT_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"A","title":"Okay title","price_php":"0","time_limit_min":"5"}'')')='PRICE_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"quiz","subject":"A","title":"Okay title","price_php":"19","time_limit_min":"0"}'')')='TIME_INVALID'
+  and pg_temp.try('select public.admin_course_save(''10000000-0000-0000-0000-000000000009'',null,''{"type":"bundle","subject":"A","title":"Okay title","price_php":"19"}'')')='TYPE_INVALID');
+select pg_temp.check('publish needs questions', pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',''published'')')='NEEDS_QUESTIONS');
+
+-- questions
+select public.admin_question_save('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid, null, '{"text":"Who designed the Parthenon?","options":["Iktinos","Phidias","Vitruvius"],"correct_index":"0","explanation":"Iktinos and Kallikrates.","topic":"History"}')->>'id' as q1 \gset
+select pg_temp.check('question added published, numbered 1', (select count(*) from questions where id=:'q1'::uuid and question_number=1 and status='published' and subject='A' and correct_index=0 and options='["Iktinos", "Phidias", "Vitruvius"]'::jsonb)=1);
+select pg_temp.check('question validation',
+  pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"Hi","options":["a","b"],"correct_index":"0"}'')')='QUESTION_TEXT'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a"],"correct_index":"0"}'')')='QUESTION_OPTIONS'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a","A "],"correct_index":"0"}'')')='QUESTION_SAME_OPTIONS'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a","b"],"correct_index":"2"}'')')='QUESTION_ANSWER'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',null,''{"text":"A real question?","options":["a","b"]}'')')='QUESTION_ANSWER');
+select pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',''published'')') as pub \gset
+select pg_temp.check('publish works now and publishes the quiz', :'pub'='OK'
+  and (select status from products where id=:'qid'::uuid)='published' and (select status from quizzes where id=public.admin_course_quiz(:'qid'::uuid))='published');
+
+-- edit creates a version; a past attempt keeps the old row
+select pg_temp.check('student cannot attempt without access', pg_temp.try('select public.start_attempt(''10000000-0000-0000-0000-000000000002'', public.admin_course_quiz('''||:'qid'||'''))') in ('NO_ACCESS','ATTEMPTS_USED'));
+select public.admin_question_save('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid, :'q1'::uuid, '{"text":"Who designed the Parthenon (edited)?","options":["Iktinos","Phidias"],"correct_index":"0"}')->>'id' as q1b \gset
+select pg_temp.check('edit archives the old version and keeps the number',
+  (select status from questions where id=:'q1'::uuid)='archived'
+  and (select version from questions where id=:'q1b'::uuid)=2
+  and (select lineage_id from questions where id=:'q1b'::uuid)=(select lineage_id from questions where id=:'q1'::uuid)
+  and (select question_number from questions where id=:'q1b'::uuid)=1
+  and (select status from questions where id=:'q1b'::uuid)='published');
+select pg_temp.check('cannot remove the last live question of a live course',
+  pg_temp.try('select public.admin_question_remove(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''','''||:'q1b'||''')')='LAST_QUESTION'
+  and (select status from questions where id=:'q1b'::uuid)='published');
+
+-- import
+select public.admin_questions_import('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid, '[{"text":"Valid question one?","options":["a","b"],"correct_index":"1"},{"text":"no","options":["a","b"],"correct_index":"0"},{"text":"Valid question two?","options":["x","y","z"],"correct_index":"2"}]') as imp \gset
+select pg_temp.check('import adds valid rows as drafts and lists the rest', (:'imp'::jsonb->>'added')='2' and (:'imp'::jsonb->'rejected')=('[{"row":2,"reason":"QUESTION_TEXT"}]')::jsonb
+  and (select count(*) from questions where quiz_id=public.admin_course_quiz(:'qid'::uuid) and status='draft')=2);
+select public.admin_questions_publish('10000000-0000-0000-0000-000000000009'::uuid, :'qid'::uuid)->>'published' as np \gset
+select pg_temp.check('publish drafts', :'np'='2'
+  and (select count(*) from questions where quiz_id=public.admin_course_quiz(:'qid'::uuid) and status='published')=3);
+select pg_temp.check('import limits', pg_temp.try('select public.admin_questions_import(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''',''[]'')')='IMPORT_EMPTY');
+
+-- material course needs a file
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"material","subject":"B","title":"Subject B Reviewer","price_php":"49"}')->>'id' as mid \gset
+select pg_temp.check('material has no quiz and needs a file',
+  public.admin_course_quiz(:'mid'::uuid) is null
+  and (select access_mode from products where id=:'mid'::uuid)='exam_date'
+  and pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''published'')')='NEEDS_FILE');
+select pg_temp.try('select public.admin_course_media(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''file'',''../secret.pdf'')') as m1,
+       pg_temp.try('select public.admin_course_media(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''file'','''||:'mid'||'/reviewer.pdf'',12)') as m2 \gset
+select pg_temp.check('upload path must be inside the course folder',
+  :'m1'='FILE_INVALID' and :'m2'='OK' and (select material_pages from products where id=:'mid'::uuid)=12);
+select pg_temp.check('material publishes with a file', pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'','''||:'mid'||''',''published'')')='OK');
+
+-- mock forces ALL; free forces price 0
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"mock","subject":"A","title":"Full Mock Board","price_php":"49","time_limit_min":"300"}')->>'id' as kid \gset
+select public.admin_course_save('10000000-0000-0000-0000-000000000009'::uuid, null, '{"type":"free","subject":"A","title":"Free Diagnostic","price_php":"49","time_limit_min":"0"}')->>'id' as fid \gset
+select pg_temp.check('mock is ALL subjects; free is 0 and unlimited',
+  (select subject from products where id=:'kid'::uuid)='ALL'
+  and (select price_php from products where id=:'fid'::uuid)=0
+  and (select access_mode from products where id=:'fid'::uuid)='unlimited');
+select pg_temp.check('a mock question needs its own subject',
+  pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'kid'||''',null,''{"text":"A mock question?","options":["a","b"],"correct_index":"0"}'')')='QUESTION_SUBJECT'
+  and pg_temp.try('select public.admin_question_save(''10000000-0000-0000-0000-000000000009'','''||:'kid'||''',null,''{"text":"A mock question?","options":["a","b"],"correct_index":"0","subject":"B"}'')')='OK');
+
+-- delete rules
+select pg_temp.try('select public.admin_course_delete(''10000000-0000-0000-0000-000000000009'','''||:'qid'||''')') as d1,
+       pg_temp.try('select public.admin_course_delete(''10000000-0000-0000-0000-000000000009'','''||:'fid'||''')') as d2 \gset
+select pg_temp.check('live course cannot be deleted; unused draft can',
+  :'d1'='COURSE_IS_LIVE' and :'d2'='OK' and (select count(*) from products where id=:'fid'::uuid)=0);
+select pg_temp.check('cheat sheet cannot be published until checkout works',
+  pg_temp.try('select public.admin_course_set_status(''10000000-0000-0000-0000-000000000009'',(select id from products where slug=''ale-cheat-sheet''),''published'')')='CHECKOUT_NOT_READY');
+
+-- a course with students cannot be deleted
+insert into public.orders (user_id, product_id, price_php, total_php, status, access_snapshot)
+ values ('10000000-0000-0000-0000-000000000002', :'kid'::uuid, 49, 49, 'created', '{}');
+select pg_temp.check('a course with an order cannot be deleted', pg_temp.try('select public.admin_course_delete(''10000000-0000-0000-0000-000000000009'','''||:'kid'||''')')='COURSE_IN_USE');
+
+-- list + settings + audit
+select public.admin_courses_list() as lst \gset
+select pg_temp.check('list reports counts and subjects', jsonb_array_length(:'lst'::jsonb->'courses') >= 4
+  and (:'lst'::jsonb->'subjects')='["A","B","C"]'::jsonb and (:'lst'::jsonb->>'students')::int >= 3
+  and (select (c->>'live_questions')::int from jsonb_array_elements(:'lst'::jsonb->'courses') c where c->>'id'=:'qid')=3);
+select pg_temp.try('select public.admin_site_setting(''10000000-0000-0000-0000-000000000009'',''contact_email'',''nope'')') as s1,
+       pg_temp.try('select public.admin_site_setting(''10000000-0000-0000-0000-000000000009'',''quiz_attempts'',''9'')') as s2,
+       pg_temp.try('select public.admin_site_setting(''10000000-0000-0000-0000-000000000009'',''announcement_banner'',''Enrolment is open'')') as s3 \gset
+select pg_temp.check('site settings validated and audited',
+  :'s1'='EMAIL_INVALID' and :'s2'='SETTING_INVALID' and :'s3'='OK'
+  and (select value from settings where key='announcement_banner')='Enrolment is open');
+select pg_temp.check('every change is audited with the actor email',
+  (select count(*) from audit_log where area in ('courses','questions') and actor_email='rehinaneel@gmail.com')>=10
+  and (select count(*) from audit_log where action='course_published')=2);
+select pg_temp.check('clients cannot call the admin functions',
+  not has_function_privilege('authenticated','public.admin_course_save(uuid,uuid,jsonb)','execute')
+  and not has_function_privilege('anon','public.admin_courses_list()','execute'));
+
+
+-- ---------------------------------------------------------------------------
+-- Admin team (0030)
+-- ---------------------------------------------------------------------------
+update public.admins set role = 'owner', must_change = false, password_set_at = now() where email = 'rehinaneel@gmail.com';
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-000000000009';
+  b uuid := '10000000-0000-0000-0000-000000000002';
+  g jsonb;
+begin
+  perform pg_temp.check('team. only the owner can manage',
+    pg_temp.try(format('select public.admin_team_prepare(%L, ''x@y.ph'', true)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_team_list(%L)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_team_remove(%L, ''rehinaneel@gmail.com'')', b)) = 'OWNER_ONLY');
+  perform public.admin_team_prepare(o, ' BEN@test.ph ', true);
+  g := public.admin_gate(b);
+  perform pg_temp.check('team. added admin is not ready before a password', g->>'ready' = 'false' and g->>'must_change' = 'true');
+  perform public.admin_team_activate(o, 'ben@test.ph');
+  g := public.admin_gate(b);
+  perform pg_temp.check('team. temporary password must be changed', g->>'ready' = 'true' and g->>'must_change' = 'true' and g->>'role' = 'admin');
+  perform public.admin_password_changed(b, null);
+  perform pg_temp.check('team. own password clears it', public.admin_gate(b)->>'must_change' = 'false');
+  perform pg_temp.check('team. an admin still cannot manage', pg_temp.try(format('select public.admin_team_list(%L)', b)) = 'OWNER_ONLY');
+  perform pg_temp.check('team. owner is protected, duplicates refused',
+    pg_temp.try(format('select public.admin_team_remove(%L, ''rehinaneel@gmail.com'')', o)) = 'OWNER_PROTECTED'
+    and pg_temp.try(format('select public.admin_team_prepare(%L, ''rehinaneel@gmail.com'', false)', o)) = 'OWNER_PROTECTED'
+    and pg_temp.try(format('select public.admin_team_prepare(%L, ''ben@test.ph'', true)', o)) = 'ALREADY_ADMIN'
+    and pg_temp.try(format('select public.admin_team_prepare(%L, ''nope'', true)', o)) = 'EMAIL_INVALID'
+    and pg_temp.try('insert into public.admins (email, role) values (''two@test.ph'', ''owner'')') like '%admins_one_owner_key%');
+  perform public.admin_team_prepare(o, 'ben@test.ph', false);
+  perform pg_temp.check('team. reset blocks until the new password is set', public.admin_gate(b)->>'ready' = 'false');
+  perform public.admin_team_remove(o, 'ben@test.ph');
+  perform pg_temp.check('team. removed admin is out and it is audited', public.admin_gate(b)->>'admin' = 'false' and not public.is_admin(b)
+    and (select count(*) from public.audit_log where target = 'ben@test.ph' and action like 'admin_%') = 4);
+  perform pg_temp.check('team. clients cannot call these',
+    not has_function_privilege('authenticated', 'public.admin_gate(uuid)', 'execute')
+    and not has_function_privilege('authenticated', 'public.admin_team_remove(uuid,text)', 'execute'));
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Coupons (0031). rehinaneel@ is the owner at this point; ben is a student.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-000000000009';
+  b uuid := '10000000-0000-0000-0000-000000000002';
+  c uuid := '10000000-0000-0000-0000-000000000003';
+  p uuid := '20000000-0000-0000-0000-000000000003';
+  v jsonb; v_id uuid; n int; r int;
+begin
+  perform pg_temp.check('coupon. only the owner manages codes',
+    pg_temp.try(format('select public.admin_coupons_list(%L)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"X99","percent":10}'')', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_coupon_active(%L, gen_random_uuid(), true)', b)) = 'OWNER_ONLY'
+    and pg_temp.try(format('select public.admin_coupon_delete(%L, gen_random_uuid())', b)) = 'OWNER_ONLY');
+  perform pg_temp.check('coupon. bad input refused',
+    pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"A B","percent":10}'')', o)) = 'COUPON_CODE'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":101}'')', o)) = 'COUPON_PERCENT'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":0}'')', o)) = 'COUPON_PERCENT'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":5,"usage_limit":0}'')', o)) = 'COUPON_LIMIT'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":5,"expires_on":"2020-01-01"}'')', o)) = 'COUPON_DATE'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"OKAY","percent":5,"emails":["nope"]}'')', o)) = 'EMAIL_INVALID'
+    and pg_temp.try(format('select public.admin_coupon_save(%L, null, ''{"code":"ale2027","percent":5}'')', o)) = 'COUPON_EXISTS');
+
+  v := public.admin_coupon_save(o, null, '{"code":" free-test ","percent":100,"usage_limit":1,"expires_on":"2099-01-31","emails":[" BEN@test.ph "]}');
+  v_id := (v->>'id')::uuid;
+  perform pg_temp.check('coupon. saved, upper case, end date kept',
+    v->>'code' = 'FREE-TEST' and (select x->>'expires_on' = '2099-01-31' and x->>'status' = 'on'
+      from jsonb_array_elements(public.admin_coupons_list(o)) x where x->>'id' = v_id::text));
+  perform pg_temp.check('coupon. only for the listed email',
+    pg_temp.try(format('select public.coupon_quote(%L, %L, ''FREE-TEST'')', c, p)) = 'COUPON_INVALID'
+    and pg_temp.try(format('select public.redeem_coupon(%L, %L, ''FREE-TEST'', true)', c, p)) = 'COUPON_INVALID');
+  perform pg_temp.check('coupon. quote 19 -> 0', public.coupon_quote(b, p, ' free-test ')->>'total_php' = '0');
+  perform pg_temp.check('coupon. a partial code cannot unlock',
+    pg_temp.try(format('select public.redeem_coupon(%L, %L, ''ALE2027'', true)', b, p)) = 'COUPON_NOT_FREE');
+  perform pg_temp.check('coupon. no code, no terms, no unlock',
+    pg_temp.try(format('select public.redeem_coupon(%L, %L, '''', true)', b, p)) = 'COUPON_INVALID'
+    and pg_temp.try(format('select public.redeem_coupon(%L, %L, ''FREE-TEST'', false)', b, p)) = 'TERMS_REQUIRED');
+  perform pg_temp.check('coupon. a 100% code still cannot open a payment',
+    pg_temp.try(format('select public.create_order(%L, %L, ''gcash'', ''FREE-TEST'', null, true)', b, p)) = 'COUPON_TOTAL_TOO_LOW');
+
+  update public.enrollments set status = 'ended', ended_at = now() where user_id = b and product_id = p and status = 'active';
+  select count(*) into r from public.referrals;
+  perform public.redeem_coupon(b, p, 'free-test', true);
+  select count(*) into n from public.enrollments where user_id = b and product_id = p and status = 'active' and attempts_allowed = 2;
+  perform pg_temp.check('coupon. 100% unlocks, order paid at 0, no referral reward',
+    n = 1 and (select count(*) from public.referrals) = r
+    and exists (select 1 from public.orders where user_id = b and product_id = p and coupon_id = v_id
+                and status = 'paid' and total_php = 0 and method = 'coupon'));
+  perform pg_temp.check('coupon. second redeem: already owned; limit used up',
+    pg_temp.try(format('select public.redeem_coupon(%L, %L, ''FREE-TEST'', true)', b, p)) = 'ALREADY_OWNED'
+    and pg_temp.try(format('select public.coupon_quote(%L, %L, ''FREE-TEST'')', b, '20000000-0000-0000-0000-000000000001')) = 'COUPON_UNAVAILABLE'
+    and (select used_count = 1 and reserved_count = 0 from public.coupons where id = v_id));
+  perform pg_temp.check('coupon. used codes are kept, off codes refused',
+    pg_temp.try(format('select public.admin_coupon_delete(%L, %L)', o, v_id)) = 'COUPON_USED');
+  perform public.admin_coupon_save(o, v_id, '{"percent":100}');
+  perform public.admin_coupon_active(o, v_id, false);
+  perform pg_temp.check('coupon. switched off',
+    pg_temp.try(format('select public.coupon_quote(%L, %L, ''FREE-TEST'')', b, p)) = 'COUPON_INVALID');
+  for n in 1..20 loop perform public.coupon_try(c); end loop;
+  perform pg_temp.check('coupon. 20 tries an hour', not public.coupon_try(c) and public.coupon_try(b));
+  perform pg_temp.check('coupon. clients cannot call these',
+    not has_function_privilege('authenticated', 'public.redeem_coupon(uuid,uuid,text,boolean)', 'execute')
+    and not has_function_privilege('authenticated', 'public.coupon_quote(uuid,uuid,text)', 'execute')
+    and not has_function_privilege('authenticated', 'public.admin_coupon_save(uuid,uuid,jsonb)', 'execute')
+    and not has_table_privilege('authenticated', 'public.coupon_tries', 'select'));
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Reviewer pages (0032)
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-000000000009';
+  b uuid := '10000000-0000-0000-0000-000000000002';
+  c uuid := '10000000-0000-0000-0000-000000000003';
+  p uuid; v uuid; v2 uuid; j jsonb; i int;
+begin
+  insert into public.products (slug, type, subject, title, price_php, status, access_mode)
+  values ('t-html', 'material', 'A', 'HTML', 49, 'published', 'exam_date') returning id into p;
+  perform pg_temp.check('mat. no file yet: cannot open',
+    pg_temp.try(format('select public.material_open(%L, ''t-html'')', b)) = 'MATERIAL_NOT_FOUND');
+  v := (public.admin_material_start(o, p, 'm.html', 'p{}', 7)->>'version')::uuid;
+  perform public.admin_material_put(v, (select jsonb_agg(jsonb_build_object('n', g, 'title', 'T' || g, 'html', '<p>' || g || '</p>', 'w', 1920, 'h', 1080)) from generate_series(1, 6) g));
+  perform pg_temp.check('mat. an incomplete upload is refused',
+    pg_temp.try(format('select public.admin_material_finish(%L, %L)', o, v)) = 'MATERIAL_INCOMPLETE');
+  perform public.admin_material_put(v, '[{"n":7,"title":"T7","html":"<p>7</p>","w":1920,"h":1080}]');
+  perform public.admin_material_finish(o, v);
+  perform pg_temp.check('mat. finished upload is the current one',
+    (select material_version = v and material_pages = 7 and material_path is not null from public.products where id = p));
+  j := public.material_open(b, 't-html');
+  perform pg_temp.check('mat. preview: 5 free, contents, copy ID, notice not accepted',
+    j->>'access' = 'preview' and j->>'free_pages' = '5' and jsonb_array_length(j->'pages') = 7
+    and j->>'copy_id' ~ '^AP-' and j->>'accepted' = 'false');
+  perform pg_temp.check('mat. same copy ID next time, different for another student',
+    public.material_open(b, 't-html')->>'copy_id' = j->>'copy_id' and public.material_open(c, 't-html')->>'copy_id' <> j->>'copy_id');
+  perform pg_temp.check('mat. cover first, then the notice',
+    public.material_page(b, p, 1)->>'html' = '<p>1</p>'
+    and pg_temp.try(format('select public.material_page(%L, %L, 2)', b, p)) = 'NOTICE_REQUIRED');
+  perform public.material_accept(b, p);
+  perform pg_temp.check('mat. free pages end at 5',
+    public.material_page(b, p, 5)->>'copy_id' = j->>'copy_id'
+    and pg_temp.try(format('select public.material_page(%L, %L, 6)', b, p)) = 'NO_ACCESS');
+  insert into public.enrollments (user_id, product_id, source, access_mode, expires_at) values (b, p, 'purchase', 'exam_date', now() + interval '1 day');
+  perform pg_temp.check('mat. owner reads all, not beyond',
+    public.material_page(b, p, 7)->>'n' = '7' and pg_temp.try(format('select public.material_page(%L, %L, 8)', b, p)) = 'PAGE_NOT_FOUND');
+  update public.products set status = 'unpublished' where id = p;
+  perform pg_temp.check('mat. hidden course: owners keep it, others lose the preview',
+    public.material_page(b, p, 7)->>'n' = '7' and pg_temp.try(format('select public.material_page(%L, %L, 1)', c, p)) = 'MATERIAL_NOT_FOUND');
+  update public.enrollments set expires_at = now() - interval '1 minute' where user_id = b and product_id = p;
+  perform pg_temp.check('mat. access ends on expiry', pg_temp.try(format('select public.material_page(%L, %L, 7)', b, p)) = 'MATERIAL_NOT_FOUND');
+  update public.products set status = 'published' where id = p;
+  for i in 1..60 loop j := public.material_page(b, p, 1); end loop;
+  perform pg_temp.check('mat. speed limit, reported once',
+    j->>'limited' = 'true' and (select count(*) from public.audit_log where action = 'material_speed_limit') = 1);
+  j := public.admin_copy_lookup(o, lower(public.material_open(b, 't-html')->>'copy_id'));
+  perform pg_temp.check('mat. a leaked copy ID names its owner', j->>'email' = 'ben@test.ph'
+    and pg_temp.try(format('select public.admin_copy_lookup(%L, ''AP-0000-0000'')', o)) = 'COPY_NOT_FOUND');
+  v2 := (public.admin_material_start(o, p, 'm2.html', '', 1)->>'version')::uuid;
+  perform public.admin_material_put(v2, '[{"n":1,"title":"N","html":"<p>new</p>","w":900,"h":700}]');
+  perform public.admin_material_finish(o, v2);
+  perform public.admin_material_set(o, p, 0, v);
+  perform pg_temp.check('mat. replace, go back to the old one, switch preview off',
+    (select material_version = v and material_pages = 7 from public.products where id = p)
+    and jsonb_array_length(public.admin_material_info(p)->'versions') = 2
+    and pg_temp.try(format('select public.material_open(%L, ''t-html'')', c)) = 'MATERIAL_NOT_FOUND');
+  perform pg_temp.check('mat. clients cannot read pages or call these',
+    not has_table_privilege('authenticated', 'public.material_pages', 'select')
+    and not has_table_privilege('anon', 'public.material_copies', 'select')
+    and not has_function_privilege('authenticated', 'public.material_page(uuid,uuid,integer)', 'execute')
+    and not has_function_privilege('anon', 'public.admin_copy_lookup(uuid,text)', 'execute'));
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Exam page reads (0033). Cora has no access to t-mock; Ana is given one.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  a uuid := '10000000-0000-0000-0000-000000000001';
+  c uuid := '10000000-0000-0000-0000-000000000003';
+  z uuid := '30000000-0000-0000-0000-000000000001';
+  i jsonb; s jsonb; l jsonb; r jsonb; att uuid;
+begin
+  update public.attempts set status = 'submitted', submitted_at = now() where user_id in (a, c) and status = 'in_progress';
+  update public.enrollments set status = 'ended', ended_at = now() where user_id = a and status = 'active';
+  insert into public.enrollments (user_id, product_id, source, access_mode, attempts_allowed)
+  values (a, '20000000-0000-0000-0000-000000000001', 'purchase', 'attempts', 2);
+  i := public.exam_info(c, z);
+  perform pg_temp.check('exam. no access: cannot start', i->>'can_start' = 'false' and i->>'questions' = '2');
+  i := public.exam_info(a, z);
+  perform pg_temp.check('exam. info: 2 attempts left', i->>'can_start' = 'true' and i->>'attempts_left' = '2');
+  s := public.start_attempt(a, z);
+  att := (s->>'attempt_id')::uuid;
+  l := public.exam_load(a, att);
+  perform pg_temp.check('exam. load hides the answers', l->>'status' = 'in_progress'
+    and jsonb_array_length(l->'questions') = 2 and l::text not like '%correct%' and l::text not like '%explanation%');
+  perform pg_temp.check('exam. others cannot load or review it',
+    pg_temp.try(format('select public.exam_load(%L, %L)', c, att)) = 'ATTEMPT_NOT_FOUND'
+    and pg_temp.try(format('select public.exam_review(%L, %L)', a, att)) = 'ATTEMPT_OPEN');
+  perform public.save_answers(a, att, jsonb_build_array(jsonb_build_object('question_id', '40000000-0000-0000-0000-000000000001', 'choice', 1, 'flagged', true)));
+  perform pg_temp.check('exam. saved answer comes back', public.exam_load(a, att)->'answers'->0->>'choice' = '1');
+  perform public.submit_attempt(att, a, false);
+  r := public.exam_review(a, att);
+  perform pg_temp.check('exam. review: answered item shows key, unanswered does not',
+    r->>'score' = '1' and r->'items'->0->>'correct' = 'true' and r->'items'->0->>'correct_index' = '1'
+    and r->'items'->1->'correct_index' = 'null'::jsonb and r->'items'->1->'explanation' = 'null'::jsonb);
+  i := public.exam_info(a, z);
+  perform pg_temp.check('exam. info after: 1 left, past result listed', i->>'attempts_left' = '1' and jsonb_array_length(i->'past') >= 1);
+  perform pg_temp.check('exam. clients cannot call these',
+    not has_function_privilege('authenticated', 'public.exam_review(uuid,uuid)', 'execute')
+    and not has_function_privilege('anon', 'public.exam_info(uuid,uuid)', 'execute'));
 end $$;
 
 -- ---------------------------------------------------------------------------

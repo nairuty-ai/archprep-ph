@@ -2,7 +2,7 @@
 
 import { admin } from '../api.js';
 import { el } from '../dom.js';
-import { renderLoading, renderEmpty, renderError, toast } from '../states.js';
+import { renderLoading, renderEmpty, renderError } from '../states.js';
 
 function fmtDate(iso) {
   if (!iso) return '—';
@@ -17,7 +17,7 @@ function td(tr, text) {
   tr.appendChild(el('td', { text: String(text ?? '—'), attrs: { style: 'padding:.5rem .75rem;border-bottom:1px solid var(--border)' } }));
 }
 
-function renderList(container, users, onMutate) {
+function renderList(container, users) {
   if (!users.length) {
     renderEmpty(container, 'No users found.');
     return;
@@ -28,7 +28,7 @@ function renderList(container, users, onMutate) {
 
   const thead = el('thead');
   const hrow = el('tr');
-  for (const h of ['Email', 'Name', 'Admin', 'Ref code', 'Joined', 'Actions']) hrow.appendChild(th(h));
+  for (const h of ['Email', 'Name', 'Admin', 'Ref code', 'Joined']) hrow.appendChild(th(h));
   thead.appendChild(hrow);
   t.appendChild(thead);
 
@@ -48,35 +48,6 @@ function renderList(container, users, onMutate) {
     td(tr, u.ref_code || '—');
     td(tr, fmtDate(u.created_at));
 
-    const actTd = el('td', { attrs: { style: 'padding:.5rem .75rem;white-space:nowrap' } });
-
-    if (!u.is_admin) {
-      const grantBtn = el('button', { class: 'btn btn--outline btn--sm', text: 'Grant Admin' });
-      grantBtn.addEventListener('click', async () => {
-        if (!confirm(`Grant admin privileges to ${u.email}? They will have full access to this portal.`)) return;
-        grantBtn.disabled = true;
-        try {
-          await admin.grantAdmin(u.email);
-          toast(`Admin granted to ${u.email}.`);
-          onMutate();
-        } catch (err) { toast(err.message, 'error'); grantBtn.disabled = false; }
-      });
-      actTd.appendChild(grantBtn);
-    } else {
-      const revokeBtn = el('button', { class: 'btn btn--danger btn--sm', text: 'Revoke Admin' });
-      revokeBtn.addEventListener('click', async () => {
-        if (!confirm(`Revoke admin privileges from ${u.email}? Make sure at least one other admin exists.`)) return;
-        revokeBtn.disabled = true;
-        try {
-          await admin.revokeAdmin(u.email);
-          toast(`Admin revoked from ${u.email}.`);
-          onMutate();
-        } catch (err) { toast(err.message, 'error'); revokeBtn.disabled = false; }
-      });
-      actTd.appendChild(revokeBtn);
-    }
-
-    tr.appendChild(actTd);
     tbody.appendChild(tr);
   }
 
@@ -136,10 +107,10 @@ export async function init(container, params) {
       const queryParams = { page };
       if (searchEmail) queryParams.email = searchEmail;
       const res = await admin.listUsers(queryParams);
-      const users = res.users ?? res ?? [];
+      const users = res.items ?? [];
       listArea.innerHTML = '';
-      nextBtn.disabled = users.length < 25;
-      renderList(listArea, users, load);
+      nextBtn.disabled = page * res.page_size >= res.total_count;
+      renderList(listArea, users);
     } catch (err) {
       renderError(listArea, err.message, load);
     }

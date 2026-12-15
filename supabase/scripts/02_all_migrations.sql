@@ -5254,6 +5254,1440 @@ begin
 end $$;
 
 -- =======================================================================
+-- 0028_cheat_sheet_lock.sql
+-- =======================================================================
+-- 0028_cheat_sheet_lock.sql
+-- The cheat sheet is half free: Exam rules and Subject A cards. Subject B and
+-- C cards and the night-before recap open with the cheat sheet (PHP 13) or any
+-- reviewer or mock board. Locked text never reaches anyone else: the row is no
+-- longer client-readable, and these two functions are the only way in.
+-- Independent of 0027.
+
+drop policy content_pages_select_enabled on public.content_pages;
+create policy content_pages_select_enabled on public.content_pages
+  for select to anon, authenticated
+  using (slug <> 'ale-cheatsheet'
+         and exists (select 1 from public.settings
+                      where key = 'content_pages_enabled' and lower(btrim(value)) = 'on'));
+
+-- What everyone may see. Mirrors js/app/content/lock.mjs.
+create or replace function public.cheat_sheet_public() returns jsonb
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object('updated_at', p.updated_at, 'json',
+    p.json || jsonb_build_object(
+      'recap', '[]'::jsonb,
+      'cards', (select jsonb_agg(
+          case when c->>'tag' in ('X','A') then c
+               else jsonb_build_object('tag', c->'tag', 'title', c->'title', 'locked', true,
+                 'facts', case when c->>'type' = 'compare'
+                   then jsonb_array_length(c#>'{left,items}') + jsonb_array_length(c#>'{right,items}')
+                   else jsonb_array_length(c->'rows') end) end
+          order by o)
+        from jsonb_array_elements(p.json->'cards') with ordinality x(c, o))))
+    from public.content_pages p
+   where p.slug = 'ale-cheatsheet'
+     and exists (select 1 from public.settings
+                  where key = 'content_pages_enabled' and lower(btrim(value)) = 'on');
+$$;
+
+-- The whole sheet, for owners and admins. Using up mock attempts ('ended')
+-- keeps it; a refund or revocation does not.
+create or replace function public.cheat_sheet_full() returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if auth.uid() is null or not (
+    public.is_admin(auth.uid()) or exists (
+      select 1 from public.enrollments e join public.products p on p.id = e.product_id
+       where e.user_id = auth.uid() and e.status in ('active','ended')
+         and (e.expires_at is null or e.expires_at > now())
+         and p.type in ('material','mock'))) then
+    raise exception 'NO_ACCESS';
+  end if;
+  return (select json from public.content_pages where slug = 'ale-cheatsheet');
+end $$;
+revoke execute on function public.cheat_sheet_public(), public.cheat_sheet_full() from public, anon, authenticated;
+grant execute on function public.cheat_sheet_public() to anon, authenticated;
+grant execute on function public.cheat_sheet_full() to authenticated;
+
+-- Draft until checkout works; publishing it turns the buy button on.
+insert into public.products (slug, type, subject, title, subtitle, price_php, status, access_mode)
+values ('ale-cheat-sheet', 'material', 'ALL', 'ALE Cheat Sheet (full)',
+        'Every card for Subjects A, B and C plus the night-before recap. View online only.',
+        13, 'draft', 'exam_date')
+on conflict (slug) do nothing;
+
+-- No commission is set for the cheat sheet (9 of 13 pesos would be wrong).
+create or replace function public.referral_reward_for(p_product_id uuid, p_total_php integer)
+returns integer
+language sql stable
+set search_path = public, pg_temp
+as $$
+  select case
+    when coalesce(p_total_php, 0) <= 0 then 0
+    when p.type = 'free' or p.slug = 'ale-cheat-sheet' then 0
+    when p.type = 'quiz' then greatest(public.setting_int('referral_amount_quiz', 5), 0)
+    else greatest(public.setting_int('referral_amount', 9), 0)
+  end
+  from public.products p where p.id = p_product_id;
+$$;
+
+-- =======================================================================
+-- 0029_admin_courses.sql
+-- =======================================================================
+-- 0029_admin_courses.sql
+-- Admin portal "Courses": one form per course. Quiz-like courses (quiz, mock,
+-- free) get one quiz, created and linked here, so an admin never handles
+-- quizzes and packs separately. Every write is one transaction and audited
+-- (BACKEND_RULES §0.7, §1, §8, §11). Service role only, except am_i_admin().
+
+-- Courses and questions are their own audit areas (0013 listed seven).
+alter table public.audit_log drop constraint audit_log_area_check,
+  add constraint audit_log_area_check check (area in
+    ('payments','access','content','courses','questions','referrals','settings','auth','system'));
+
+-- Lets the site show an "Admin" link. Admin functions check again on the server.
+create or replace function public.am_i_admin() returns boolean
+language sql stable security definer
+set search_path = public, pg_temp
+as $$ select auth.uid() is not null and public.is_admin(auth.uid()) $$;
+
+create or replace function public.admin_course_quiz(p_product uuid) returns uuid
+language sql stable
+set search_path = public, pg_temp
+as $$
+  select quiz_id from public.pack_quizzes where product_id = p_product
+   order by sort_order, quiz_id limit 1
+$$;
+
+create or replace function public.admin_courses_list() returns jsonb
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object(
+    'subjects', (select to_jsonb(array(
+        select s from unnest(array['A','B','C']) s
+         where pg_get_constraintdef(c.oid) like '%''' || s || '''%' order by s))
+      from pg_constraint c
+     where c.conrelid = 'public.questions'::regclass and c.conname = 'questions_subject_check'),
+    'students', (select count(*) from public.profiles where signup_completed_at is not null),
+    'courses', coalesce((select jsonb_agg(x order by x.sort_order nulls last, x.created_at) from (
+      select p.id, p.slug, p.type, p.subject, p.title, p.subtitle, p.description, p.price_php,
+             p.includes, p.thumbnail_path, p.material_path is not null as has_file, p.material_pages,
+             p.status, p.sort_order, p.attempts_per_purchase, p.created_at, p.updated_at,
+             z.time_limit_sec,
+             (select count(*) from public.questions q where q.quiz_id = z.id and q.status = 'published') as live_questions,
+             (select count(*) from public.questions q where q.quiz_id = z.id and q.status = 'draft') as draft_questions,
+             (select count(*) from public.enrollments e where e.product_id = p.id and e.status = 'active') as students
+        from public.products p
+        left join public.quizzes z on z.id = public.admin_course_quiz(p.id)) x), '[]'::jsonb));
+$$;
+
+-- p_data: type (create only), subject, title, subtitle, description, price_php,
+-- includes (array of text), time_limit_min.
+create or replace function public.admin_course_save(p_admin uuid, p_id uuid, p_data jsonb) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_p       public.products;
+  v_old     public.products;
+  v_type    text;
+  v_subject text := upper(btrim(coalesce(p_data->>'subject', '')));
+  v_title   text := btrim(coalesce(p_data->>'title', ''));
+  v_price   integer;
+  v_min     integer;
+  v_inc     jsonb := coalesce(p_data->'includes', '[]'::jsonb);
+  v_slug    text;
+  v_base    text;
+  v_n       integer := 1;
+  v_quiz    uuid;
+begin
+  if p_id is not null then
+    select * into v_old from public.products where id = p_id for update;
+    if not found then raise exception 'COURSE_NOT_FOUND'; end if;
+    v_type := v_old.type;
+  else
+    v_type := p_data->>'type';
+  end if;
+  if v_type is null or v_type not in ('material','quiz','mock','free') then raise exception 'TYPE_INVALID'; end if;
+  if char_length(v_title) not between 3 and 120 then raise exception 'TITLE_INVALID'; end if;
+  if char_length(coalesce(p_data->>'subtitle', '')) > 200
+     or char_length(coalesce(p_data->>'description', '')) > 5000
+     or jsonb_typeof(v_inc) <> 'array' or jsonb_array_length(v_inc) > 12
+     or exists (select 1 from jsonb_array_elements(v_inc) e
+                 where jsonb_typeof(e) <> 'string' or char_length(e #>> '{}') > 160) then
+    raise exception 'TEXT_TOO_LONG';
+  end if;
+  -- §1: reviewers and quiz packs cover one subject; the mock covers all.
+  if v_type = 'mock' then v_subject := 'ALL'; end if;
+  if v_subject not in ('A','B','C','ALL')
+     or (v_subject = 'ALL' and v_type in ('material','quiz')
+         and coalesce(v_old.slug, '') <> 'ale-cheat-sheet') then
+    raise exception 'SUBJECT_INVALID';
+  end if;
+  if v_type = 'free' then
+    v_price := 0;
+  else
+    if coalesce(p_data->>'price_php', '') !~ '^[0-9]{1,5}$' or (p_data->>'price_php')::integer < 1 then
+      raise exception 'PRICE_INVALID';
+    end if;
+    v_price := (p_data->>'price_php')::integer;
+  end if;
+  if coalesce(p_data->>'time_limit_min', '0') !~ '^[0-9]{1,3}$' then raise exception 'TIME_INVALID'; end if;
+  v_min := coalesce(p_data->>'time_limit_min', '0')::integer;
+  if v_type in ('quiz','mock') and v_min < 1 then raise exception 'TIME_INVALID'; end if;
+
+  if p_id is null then
+    v_base := coalesce(nullif(left(btrim(regexp_replace(lower(v_title), '[^a-z0-9]+', '-', 'g'), '-'), 60), ''), 'course');
+    v_slug := v_base;
+    while exists (select 1 from public.products where slug = v_slug)
+       or exists (select 1 from public.quizzes where slug = v_slug) loop
+      v_n := v_n + 1;
+      v_slug := v_base || '-' || v_n;
+    end loop;
+    insert into public.products
+      (slug, type, subject, title, subtitle, description, price_php, includes, status,
+       access_mode, attempts_per_purchase, sort_order)
+    values (v_slug, v_type, v_subject, v_title,
+       nullif(btrim(coalesce(p_data->>'subtitle', '')), ''),
+       nullif(btrim(coalesce(p_data->>'description', '')), ''), v_price, v_inc, 'draft',
+       case v_type when 'material' then 'exam_date' when 'free' then 'unlimited' else 'attempts' end,
+       case when v_type in ('quiz','mock') then public.setting_int('quiz_attempts', 2) end,
+       (select coalesce(max(sort_order), 0) + 1 from public.products))
+    returning * into v_p;
+    if v_type <> 'material' then
+      insert into public.quizzes (slug, title, subject, time_limit_sec, status)
+      values (v_slug, v_title, v_subject, v_min * 60, 'draft') returning id into v_quiz;
+      insert into public.pack_quizzes (product_id, quiz_id, sort_order) values (v_p.id, v_quiz, 1);
+    end if;
+  else
+    update public.products set
+      subject = v_subject, title = v_title,
+      subtitle = nullif(btrim(coalesce(p_data->>'subtitle', '')), ''),
+      description = nullif(btrim(coalesce(p_data->>'description', '')), ''),
+      price_php = v_price, includes = v_inc
+     where id = p_id returning * into v_p;
+    update public.quizzes set title = v_title, subject = v_subject, time_limit_sec = v_min * 60
+     where id = public.admin_course_quiz(p_id);
+    if v_subject <> 'ALL' and v_subject <> v_old.subject then
+      update public.questions set subject = v_subject
+       where quiz_id = public.admin_course_quiz(p_id) and status <> 'archived';
+    end if;
+  end if;
+
+  perform public.write_audit(p_admin, 'courses',
+    case when p_id is null then 'course_created' else 'course_updated' end, v_p.slug,
+    jsonb_strip_nulls(jsonb_build_object('title', v_p.title, 'price', v_p.price_php,
+      'old_title', case when v_old.title <> v_p.title then v_old.title end,
+      'old_price', case when v_old.price_php <> v_p.price_php then v_old.price_php end)));
+  return jsonb_build_object('id', v_p.id, 'slug', v_p.slug);
+end $$;
+
+create or replace function public.admin_course_set_status(p_admin uuid, p_id uuid, p_status text) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_p    public.products;
+  v_quiz uuid := public.admin_course_quiz(p_id);
+begin
+  select * into v_p from public.products where id = p_id for update;
+  if not found then raise exception 'COURSE_NOT_FOUND'; end if;
+  if p_status is null or p_status not in ('published','unpublished') then raise exception 'STATUS_INVALID'; end if;
+  if p_status = 'published' then
+    if v_p.slug = 'ale-cheat-sheet' then raise exception 'CHECKOUT_NOT_READY'; end if;
+    if v_p.type = 'material' and v_p.material_path is null then raise exception 'NEEDS_FILE'; end if;
+    if v_p.type <> 'material' and not exists (
+         select 1 from public.questions where quiz_id = v_quiz and status = 'published') then
+      raise exception 'NEEDS_QUESTIONS';
+    end if;
+    update public.quizzes set status = 'published' where id = v_quiz;
+  end if;
+  -- Unpublishing hides the course; the quiz stays open for people who own it (§1).
+  update public.products set status = p_status where id = p_id;
+  perform public.write_audit(p_admin, 'courses',
+    case p_status when 'published' then 'course_published' else 'course_unpublished' end, v_p.slug);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Only a course nobody has ordered, owned or attempted.
+create or replace function public.admin_course_delete(p_admin uuid, p_id uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_p    public.products;
+  v_quiz uuid := public.admin_course_quiz(p_id);
+begin
+  select * into v_p from public.products where id = p_id for update;
+  if not found then raise exception 'COURSE_NOT_FOUND'; end if;
+  if v_p.status = 'published' then raise exception 'COURSE_IS_LIVE'; end if;
+  if v_p.slug = 'ale-cheat-sheet'
+     or exists (select 1 from public.orders where product_id = p_id)
+     or exists (select 1 from public.enrollments where product_id = p_id)
+     or exists (select 1 from public.attempts where quiz_id = v_quiz)
+     or exists (select 1 from public.coupons where p_id = any (product_ids)) then
+    raise exception 'COURSE_IN_USE';
+  end if;
+  delete from public.products where id = p_id;
+  if not exists (select 1 from public.pack_quizzes where quiz_id = v_quiz) then
+    delete from public.quizzes where id = v_quiz;
+  end if;
+  perform public.write_audit(p_admin, 'courses', 'course_deleted', v_p.slug, jsonb_build_object('title', v_p.title));
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_course_media(
+  p_admin uuid, p_id uuid, p_kind text, p_path text, p_pages integer default 0
+) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_p public.products;
+begin
+  select * into v_p from public.products where id = p_id for update;
+  if not found then raise exception 'COURSE_NOT_FOUND'; end if;
+  if p_path is null or p_path not like p_id::text || '/%' then raise exception 'FILE_INVALID'; end if;
+  if p_kind = 'cover' then
+    update public.products set thumbnail_path = p_path where id = p_id;
+  elsif p_kind = 'file' and v_p.type = 'material' then
+    update public.products set material_path = p_path, material_pages = greatest(coalesce(p_pages, 0), 0) where id = p_id;
+  else
+    raise exception 'FILE_INVALID';
+  end if;
+  perform public.write_audit(p_admin, 'courses', 'course_' || p_kind || '_uploaded', v_p.slug,
+    jsonb_build_object('path', p_path));
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_courses_reorder(p_admin uuid, p_ids uuid[]) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  update public.products p set sort_order = o.n
+    from unnest(p_ids) with ordinality o(id, n) where p.id = o.id;
+  perform public.write_audit(p_admin, 'courses', 'courses_reordered', null);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Questions
+-- ---------------------------------------------------------------------------
+-- Reason a question cannot be saved, or null.
+create or replace function public.admin_question_problem(p_q jsonb, p_course_subject text) returns text
+language sql immutable
+set search_path = public, pg_temp
+as $$
+  select case
+    when p_q is null or jsonb_typeof(p_q) <> 'object' then 'QUESTION_INVALID'
+    when char_length(btrim(coalesce(p_q->>'text', ''))) not between 3 and 2000 then 'QUESTION_TEXT'
+    when jsonb_typeof(p_q->'options') is distinct from 'array' then 'QUESTION_OPTIONS'
+    when jsonb_array_length(p_q->'options') not between 2 and 6
+      or exists (select 1 from jsonb_array_elements(p_q->'options') e
+                  where jsonb_typeof(e) <> 'string' or char_length(btrim(e #>> '{}')) not between 1 and 500)
+      then 'QUESTION_OPTIONS'
+    when (select count(distinct lower(btrim(e))) from jsonb_array_elements_text(p_q->'options') e)
+         <> jsonb_array_length(p_q->'options') then 'QUESTION_SAME_OPTIONS'
+    when coalesce(p_q->>'correct_index', '') !~ '^[0-5]$' then 'QUESTION_ANSWER'
+    when (p_q->>'correct_index')::integer >= jsonb_array_length(p_q->'options') then 'QUESTION_ANSWER'
+    when char_length(coalesce(p_q->>'explanation', '')) > 4000
+      or char_length(coalesce(p_q->>'topic', '')) > 120 then 'TEXT_TOO_LONG'
+    when p_course_subject = 'ALL' and coalesce(p_q->>'subject', '') not in ('A','B','C') then 'QUESTION_SUBJECT'
+  end
+$$;
+
+create or replace function public.admin_question_insert(
+  p_quiz uuid, p_course_subject text, p_q jsonb, p_number integer, p_status text,
+  p_lineage uuid default gen_random_uuid(), p_version integer default 1
+) returns uuid
+language sql
+set search_path = public, pg_temp
+as $$
+  insert into public.questions
+    (quiz_id, question_number, question_text, options, correct_index, explanation, topic, subject, status, lineage_id, version)
+  values (p_quiz, p_number, btrim(p_q->>'text'),
+    (select jsonb_agg(btrim(e) order by o) from jsonb_array_elements_text(p_q->'options') with ordinality x(e, o)),
+    (p_q->>'correct_index')::integer, nullif(btrim(coalesce(p_q->>'explanation', '')), ''),
+    nullif(btrim(coalesce(p_q->>'topic', '')), ''),
+    case when p_course_subject = 'ALL' then p_q->>'subject' else p_course_subject end,
+    p_status, p_lineage, p_version)
+  returning id
+$$;
+
+create or replace function public.admin_questions_list(p_course uuid) returns jsonb
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'number', question_number, 'text', question_text,
+      'options', options, 'correct_index', correct_index, 'explanation', explanation, 'topic', topic,
+      'subject', subject, 'status', status) order by question_number), '[]'::jsonb)
+    from public.questions where quiz_id = public.admin_course_quiz(p_course) and status <> 'archived'
+$$;
+
+-- New question (p_id null), or an edit: the old version is archived and past
+-- attempts keep pointing at it (§8). p_status null keeps an edit's status.
+create or replace function public.admin_question_save(
+  p_admin uuid, p_course uuid, p_id uuid, p_q jsonb, p_status text default null
+) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_quiz    uuid := public.admin_course_quiz(p_course);
+  v_subject text;
+  v_old     public.questions;
+  v_problem text;
+  v_id      uuid;
+begin
+  -- The quiz row lock serializes numbering.
+  select subject into v_subject from public.quizzes where id = v_quiz for update;
+  if not found then raise exception 'COURSE_NOT_FOUND'; end if;
+  v_problem := public.admin_question_problem(p_q, v_subject);
+  if v_problem is not null then raise exception '%', v_problem; end if;
+  if p_status is not null and p_status not in ('draft','published') then raise exception 'STATUS_INVALID'; end if;
+  if p_id is null then
+    v_id := public.admin_question_insert(v_quiz, v_subject, p_q,
+      (select coalesce(max(question_number), 0) + 1 from public.questions where quiz_id = v_quiz and status <> 'archived'),
+      coalesce(p_status, 'published'));
+  else
+    select * into v_old from public.questions
+     where id = p_id and quiz_id = v_quiz and status <> 'archived' for update;
+    if not found then raise exception 'QUESTION_NOT_FOUND'; end if;
+    update public.questions set status = 'archived' where id = p_id;
+    v_id := public.admin_question_insert(v_quiz, v_subject, p_q, v_old.question_number,
+      coalesce(p_status, v_old.status), v_old.lineage_id, v_old.version + 1);
+  end if;
+  perform public.write_audit(p_admin, 'questions',
+    case when p_id is null then 'question_added' else 'question_edited' end, v_id::text,
+    jsonb_build_object('course', p_course));
+  return jsonb_build_object('id', v_id);
+end $$;
+
+-- Archive, never delete. A live quiz keeps at least one live question.
+create or replace function public.admin_question_remove(p_admin uuid, p_course uuid, p_id uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_quiz uuid := public.admin_course_quiz(p_course);
+begin
+  perform 1 from public.quizzes where id = v_quiz for update;
+  update public.questions set status = 'archived' where id = p_id and quiz_id = v_quiz and status <> 'archived';
+  if not found then raise exception 'QUESTION_NOT_FOUND'; end if;
+  if exists (select 1 from public.products where id = p_course and status = 'published')
+     and not exists (select 1 from public.questions where quiz_id = v_quiz and status = 'published') then
+    raise exception 'LAST_QUESTION';
+  end if;
+  perform public.write_audit(p_admin, 'questions', 'question_removed', p_id::text, jsonb_build_object('course', p_course));
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- §11 import: all valid rows as drafts in one transaction, invalid ones listed.
+create or replace function public.admin_questions_import(p_admin uuid, p_course uuid, p_rows jsonb) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_quiz    uuid := public.admin_course_quiz(p_course);
+  v_subject text;
+  v_n       integer;
+  v_row     record;
+  v_problem text;
+  v_bad     jsonb := '[]'::jsonb;
+  v_ok      integer := 0;
+begin
+  select subject into v_subject from public.quizzes where id = v_quiz for update;
+  if not found then raise exception 'COURSE_NOT_FOUND'; end if;
+  if p_rows is null or jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) = 0 then raise exception 'IMPORT_EMPTY'; end if;
+  if jsonb_array_length(p_rows) > 500 then raise exception 'IMPORT_TOO_MANY'; end if;
+  select coalesce(max(question_number), 0) into v_n from public.questions where quiz_id = v_quiz and status <> 'archived';
+  for v_row in select value as q, ordinality as i from jsonb_array_elements(p_rows) with ordinality loop
+    v_problem := public.admin_question_problem(v_row.q, v_subject);
+    if v_problem is null then
+      v_n := v_n + 1;
+      v_ok := v_ok + 1;
+      perform public.admin_question_insert(v_quiz, v_subject, v_row.q, v_n, 'draft');
+    else
+      v_bad := v_bad || jsonb_build_object('row', v_row.i, 'reason', v_problem);
+    end if;
+  end loop;
+  if v_ok > 0 then
+    perform public.write_audit(p_admin, 'questions', 'questions_imported', p_course::text,
+      jsonb_build_object('added', v_ok, 'rejected', jsonb_array_length(v_bad)));
+  end if;
+  return jsonb_build_object('added', v_ok, 'rejected', v_bad);
+end $$;
+
+create or replace function public.admin_questions_publish(p_admin uuid, p_course uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_n integer;
+begin
+  update public.questions set status = 'published'
+   where quiz_id = public.admin_course_quiz(p_course) and status = 'draft' and correct_index is not null;
+  get diagnostics v_n = row_count;
+  perform public.write_audit(p_admin, 'questions', 'questions_published', p_course::text, jsonb_build_object('count', v_n));
+  return jsonb_build_object('published', v_n);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Website text an admin may change here. The exam date goes through
+-- set_exam_date() (0020), which also moves student access.
+-- ---------------------------------------------------------------------------
+create or replace function public.admin_site_setting(p_admin uuid, p_key text, p_value text) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_old text;
+  v_val text := btrim(coalesce(p_value, ''));
+begin
+  if p_key is null or p_key not in ('announcement_banner','contact_email') then raise exception 'SETTING_INVALID'; end if;
+  if p_key = 'contact_email' and v_val !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' then raise exception 'EMAIL_INVALID'; end if;
+  if char_length(v_val) > 200 then raise exception 'TEXT_TOO_LONG'; end if;
+  select value into v_old from public.settings where key = p_key for update;
+  if v_old is distinct from v_val then
+    update public.settings set value = v_val, updated_at = now() where key = p_key;
+    perform public.write_audit(p_admin, 'settings', 'setting_changed', p_key, jsonb_build_object('from', v_old, 'to', v_val));
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+revoke execute on function
+  public.am_i_admin(), public.admin_course_quiz(uuid), public.admin_courses_list(),
+  public.admin_course_save(uuid, uuid, jsonb), public.admin_course_set_status(uuid, uuid, text),
+  public.admin_course_delete(uuid, uuid), public.admin_course_media(uuid, uuid, text, text, integer),
+  public.admin_courses_reorder(uuid, uuid[]), public.admin_question_problem(jsonb, text),
+  public.admin_question_insert(uuid, text, jsonb, integer, text, uuid, integer),
+  public.admin_questions_list(uuid), public.admin_question_save(uuid, uuid, uuid, jsonb, text),
+  public.admin_question_remove(uuid, uuid, uuid), public.admin_questions_import(uuid, uuid, jsonb),
+  public.admin_questions_publish(uuid, uuid), public.admin_site_setting(uuid, text, text)
+  from public, anon, authenticated;
+grant execute on function public.am_i_admin() to authenticated;
+
+-- Upload limits, where a current Supabase Storage schema exists.
+do $$
+begin
+  update storage.buckets set file_size_limit = 52428800, allowed_mime_types = array['application/pdf'] where id = 'materials';
+  update storage.buckets set file_size_limit = 5242880,
+         allowed_mime_types = array['image/jpeg','image/png','image/webp'] where id = 'thumbnails';
+exception when others then
+  raise notice 'storage limits skipped: %', sqlerrm;
+end $$;
+
+-- =======================================================================
+-- 0030_admin_team.sql
+-- =======================================================================
+-- 0030_admin_team.sql
+-- Admins sign in with email + password on /admin, separate from the student
+-- email link. One head admin (role 'owner') adds people with a temporary
+-- password, which must be changed before the portal opens. Passwords live only
+-- in Supabase Auth, hashed; nothing here stores one.
+--
+-- The first owner is set by hand, once, outside the repo:
+--   update public.admins set role = 'owner' where email = '...';
+
+alter table public.admins
+  add column role            text not null default 'admin' check (role in ('owner','admin')),
+  add column must_change     boolean not null default true,
+  add column password_set_at timestamptz;
+create unique index admins_one_owner_key on public.admins (role) where role = 'owner';
+
+-- What the admin gate needs to know about one verified user.
+create or replace function public.admin_gate(p_uid uuid) returns jsonb
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce((
+    select jsonb_build_object('admin', true, 'role', a.role, 'email', a.email,
+                              'must_change', a.must_change, 'ready', a.password_set_at is not null)
+      from public.profiles p join public.admins a on a.email = lower(btrim(p.email))
+     where p.id = p_uid), '{"admin": false}'::jsonb);
+$$;
+
+create or replace function public.admin_require_owner(p_admin uuid) returns void
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if (public.admin_gate(p_admin)->>'role') is distinct from 'owner' then
+    raise exception 'OWNER_ONLY';
+  end if;
+end $$;
+
+create or replace function public.admin_team_list(p_admin uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+  perform public.admin_require_owner(p_admin);
+  return (select jsonb_agg(jsonb_build_object('email', a.email, 'role', a.role, 'created_at', a.created_at,
+            'status', case when a.password_set_at is null then 'no_password'
+                           when a.must_change then 'temporary' else 'ready' end)
+            order by a.role = 'owner' desc, a.created_at, a.email)
+            from public.admins a);
+end $$;
+
+-- Sign a user out everywhere (or everywhere but one session).
+create or replace function public.admin_end_sessions(p_uid uuid, p_keep uuid default null) returns void
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if to_regclass('auth.sessions') is null then return; end if; -- bare test database
+  delete from auth.sessions where user_id = p_uid and (p_keep is null or id <> p_keep);
+end $$;
+
+-- Step 1 of adding an admin or giving a new temporary password: the row first
+-- (blocked by must_change), then the Edge Function sets the password.
+-- Returns the Auth user to update, or null when one has to be created.
+create or replace function public.admin_team_prepare(p_admin uuid, p_email text, p_new boolean) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_row   public.admins;
+  v_uid   uuid;
+begin
+  perform public.admin_require_owner(p_admin);
+  if v_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' or char_length(v_email) > 254 then
+    raise exception 'EMAIL_INVALID';
+  end if;
+  select * into v_row from public.admins where email = v_email for update;
+  if p_new and found then raise exception 'ALREADY_ADMIN'; end if;
+  if not p_new and not found then raise exception 'ADMIN_NOT_FOUND'; end if;
+  if v_row.role = 'owner' then raise exception 'OWNER_PROTECTED'; end if;
+  if p_new then
+    insert into public.admins (email, added_by) values (v_email, p_admin);
+  else
+    update public.admins set must_change = true, password_set_at = null where email = v_email;
+  end if;
+  select id into v_uid from auth.users where lower(email) = v_email;
+  perform public.write_audit(p_admin, 'access',
+    case when p_new then 'admin_added' else 'admin_password_reset' end, v_email);
+  return jsonb_build_object('email', v_email, 'uid', v_uid);
+end $$;
+
+-- Step 2: the password is set.
+create or replace function public.admin_team_activate(p_admin uuid, p_email text) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_uid uuid;
+begin
+  perform public.admin_require_owner(p_admin);
+  update public.admins set password_set_at = now(), must_change = true
+   where email = lower(btrim(p_email)) and role <> 'owner';
+  if not found then raise exception 'ADMIN_NOT_FOUND'; end if;
+  select id into v_uid from auth.users where lower(email) = lower(btrim(p_email));
+  perform public.admin_end_sessions(v_uid);
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_team_remove(p_admin uuid, p_email text) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_role  text;
+begin
+  perform public.admin_require_owner(p_admin);
+  select role into v_role from public.admins where email = v_email for update;
+  if not found then raise exception 'ADMIN_NOT_FOUND'; end if;
+  if v_role = 'owner' then raise exception 'OWNER_PROTECTED'; end if;
+  delete from public.admins where email = v_email;
+  perform public.admin_end_sessions((select id from auth.users where lower(email) = v_email));
+  perform public.write_audit(p_admin, 'access', 'admin_removed', v_email);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- The admin chose their own password (the Edge Function checked the old one).
+create or replace function public.admin_password_changed(p_uid uuid, p_session uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_email text := public.admin_gate(p_uid)->>'email';
+begin
+  if v_email is null then raise exception 'ADMIN_NOT_FOUND'; end if;
+  update public.admins set must_change = false, password_set_at = now() where email = v_email;
+  perform public.admin_end_sessions(p_uid, p_session);
+  perform public.write_audit(p_uid, 'access', 'admin_password_changed', v_email);
+  return jsonb_build_object('ok', true);
+end $$;
+
+revoke execute on function
+  public.admin_gate(uuid), public.admin_require_owner(uuid), public.admin_team_list(uuid),
+  public.admin_end_sessions(uuid, uuid), public.admin_team_prepare(uuid, text, boolean),
+  public.admin_team_activate(uuid, text), public.admin_team_remove(uuid, text),
+  public.admin_password_changed(uuid, uuid)
+  from public, anon, authenticated;
+
+-- The student site no longer links to the portal.
+drop function public.am_i_admin();
+
+-- =======================================================================
+-- 0031_coupons.sql
+-- =======================================================================
+-- 0031_coupons.sql
+-- Coupon codes: the head admin creates them (percent off, optional limit, end
+-- date and emails), students enter them on a course page. A code that brings
+-- the price to 0 unlocks the course at once, through the same create_order +
+-- fulfil_order path as a payment (method 'coupon'), with no referral reward
+-- because nothing was paid.
+
+alter table public.coupons add column emails text[]; -- null = anyone
+alter table public.orders drop constraint orders_method_check;
+alter table public.orders add constraint orders_method_check
+  check (method in ('gcash','maya','qrph','bank','coupon'));
+
+-- Wrong-code guesses, so codes cannot be found by trying many.
+create table public.coupon_tries (
+  user_id    uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index coupon_tries_user_idx on public.coupon_tries (user_id, created_at);
+alter table public.coupon_tries enable row level security;
+revoke all on public.coupon_tries from public, anon, authenticated;
+
+-- create_order from 0020 with: method 'coupon', the email limit, total 0.
+create or replace function public.create_order(
+  p_uid            uuid,
+  p_product_id     uuid,
+  p_method         text,
+  p_coupon_code    text,
+  p_ref_code       text,
+  p_terms_accepted boolean
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_buyer      public.profiles;
+  v_product    public.products;
+  v_coupon     public.coupons;
+  v_referrer   public.profiles;
+  v_ref_id     uuid;
+  v_discount   integer := 0;
+  v_access_exp timestamptz;
+  v_expires    timestamptz;
+  v_open       record;
+  v_order      public.orders;
+begin
+  if not coalesce(p_terms_accepted, false) then
+    raise exception 'TERMS_REQUIRED';
+  end if;
+  if p_method is null or p_method not in ('gcash','maya','qrph','bank','coupon') then
+    raise exception 'METHOD_INVALID';
+  end if;
+
+  -- Locking the buyer serialises double clicks from one account.
+  select * into v_buyer from public.profiles where id = p_uid for update;
+  if not found then
+    raise exception 'PROFILE_NOT_FOUND';
+  end if;
+  if v_buyer.signup_completed_at is null then
+    raise exception 'SIGNUP_INCOMPLETE';
+  end if;
+
+  select * into v_product from public.products where id = p_product_id and status = 'published';
+  if not found then
+    raise exception 'PRODUCT_NOT_FOUND';
+  end if;
+  if v_product.type = 'free' then
+    raise exception 'PRODUCT_IS_FREE';
+  end if;
+
+  perform public.end_lapsed_enrollments(p_uid, p_product_id);
+  if exists (select 1 from public.enrollments
+              where user_id = p_uid and product_id = p_product_id and status = 'active') then
+    raise exception 'ALREADY_OWNED';
+  end if;
+
+  if v_product.access_mode = 'exam_date' then
+    v_access_exp := public.exam_date_ts();
+    if v_access_exp is null or v_access_exp <= now() then
+      raise exception 'EXAM_DATE_NOT_SET';
+    end if;
+  end if;
+
+  -- An abandoned checkout for the same product gives its coupon back.
+  for v_open in
+    select id from public.orders
+     where user_id = p_uid and product_id = p_product_id
+       and status in ('created','awaiting_payment','awaiting_proof')
+     for update
+  loop
+    update public.orders set status = 'expired' where id = v_open.id;
+    perform public.release_coupon(v_open.id);
+  end loop;
+
+  if nullif(btrim(coalesce(p_coupon_code, '')), '') is not null then
+    select * into v_coupon from public.coupons
+     where code = upper(btrim(p_coupon_code)) for update;
+    if not found or not v_coupon.active
+       or (v_coupon.starts_at is not null and v_coupon.starts_at > now())
+       or (v_coupon.expires_at is not null and v_coupon.expires_at <= now())
+       or (v_coupon.emails is not null and not (lower(v_buyer.email) = any (v_coupon.emails))) then
+      raise exception 'COUPON_INVALID';
+    end if;
+    if v_coupon.product_ids is not null and not (p_product_id = any (v_coupon.product_ids)) then
+      raise exception 'COUPON_NOT_APPLICABLE';
+    end if;
+    -- Percent discounts round to the nearest peso (10% of 49 = 5).
+    v_discount := case v_coupon.type
+                    when 'percent' then round(v_product.price_php * v_coupon.value / 100.0)::integer
+                    else v_coupon.value end;
+    -- A payment needs at least 1 peso left; the 'coupon' method needs exactly 0.
+    if p_method = 'coupon' then
+      v_discount := least(v_discount, v_product.price_php);
+      if v_product.price_php - v_discount > 0 then
+        raise exception 'COUPON_NOT_FREE';
+      end if;
+    elsif v_product.price_php - v_discount < 1 then
+      raise exception 'COUPON_TOTAL_TOO_LOW';
+    end if;
+    update public.coupons set reserved_count = reserved_count + 1
+     where id = v_coupon.id
+       and (usage_limit is null or used_count + reserved_count < usage_limit);
+    if not found then
+      raise exception 'COUPON_UNAVAILABLE';
+    end if;
+  end if;
+
+  if p_method = 'coupon' and v_coupon.id is null then
+    raise exception 'COUPON_INVALID';
+  end if;
+
+  -- Referrer: the one bound at signup wins over a first-touch code. Self,
+  -- same email and same mobile are dropped silently.
+  v_ref_id := v_buyer.referred_by_user_id;
+  if v_ref_id is null and nullif(btrim(coalesce(p_ref_code, '')), '') is not null then
+    select id into v_ref_id from public.profiles where ref_code = upper(btrim(p_ref_code));
+  end if;
+  if v_ref_id is not null then
+    select * into v_referrer from public.profiles where id = v_ref_id;
+    if v_referrer.id = p_uid
+       or lower(v_referrer.email) = lower(v_buyer.email)
+       or (v_referrer.mobile is not null and v_referrer.mobile = v_buyer.mobile) then
+      v_ref_id := null;
+    end if;
+  end if;
+
+  v_expires := now() + case when p_method = 'bank'
+                            then public.setting_int('order_ttl_bank_h', 48) * interval '1 hour'
+                            else public.setting_int('order_ttl_online_min', 60) * interval '1 minute' end;
+
+  insert into public.orders
+    (user_id, product_id, status, price_php, discount_php, coupon_id, total_php,
+     referrer_user_id, ref_code, access_snapshot, method, expires_at, terms_accepted_at)
+  values
+    (p_uid, p_product_id,
+     case when p_method = 'bank' then 'awaiting_proof' else 'created' end,
+     v_product.price_php, v_discount, v_coupon.id, v_product.price_php - v_discount,
+     v_ref_id, nullif(upper(btrim(coalesce(p_ref_code, ''))), ''),
+     jsonb_build_object('type', v_product.type, 'title', v_product.title,
+                        'subject', v_product.subject, 'access_mode', v_product.access_mode,
+                        'attempts', v_product.attempts_per_purchase, 'expires_at', v_access_exp),
+     p_method, v_expires, now())
+  returning * into v_order;
+
+  if v_coupon.id is not null then
+    insert into public.coupon_reservations (order_id, coupon_id) values (v_order.id, v_coupon.id);
+  end if;
+
+  return jsonb_build_object(
+    'order_id', v_order.id, 'order_no', v_order.order_no, 'status', v_order.status,
+    'price_php', v_order.price_php, 'discount_php', v_order.discount_php,
+    'total_php', v_order.total_php, 'coupon_code', v_coupon.code,
+    'expires_at', v_order.expires_at, 'product_title', v_product.title,
+    'referred', v_ref_id is not null);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Students
+-- ---------------------------------------------------------------------------
+-- Count a try; false once there were 20 in the last hour. Its own call, so a
+-- refusal afterwards cannot roll the count back.
+create or replace function public.coupon_try(p_uid uuid) returns boolean
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  perform 1 from public.profiles where id = p_uid for update;
+  if not found then raise exception 'PROFILE_NOT_FOUND'; end if;
+  delete from public.coupon_tries where user_id = p_uid and created_at < now() - interval '1 hour';
+  if (select count(*) from public.coupon_tries where user_id = p_uid) >= 20 then return false; end if;
+  insert into public.coupon_tries (user_id) values (p_uid);
+  return true;
+end $$;
+
+-- What the code would do to the price. Reserves nothing.
+create or replace function public.coupon_quote(p_uid uuid, p_product_id uuid, p_code text) returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_p public.products;
+  v_c public.coupons;
+  v_d integer;
+begin
+  select * into v_p from public.products where id = p_product_id and status = 'published' and type <> 'free';
+  if not found then raise exception 'PRODUCT_NOT_FOUND'; end if;
+  select * into v_c from public.coupons where code = upper(btrim(coalesce(p_code, '')));
+  if not found or not v_c.active
+     or (v_c.starts_at is not null and v_c.starts_at > now())
+     or (v_c.expires_at is not null and v_c.expires_at <= now())
+     or (v_c.emails is not null and not exists (
+           select 1 from public.profiles where id = p_uid and lower(email) = any (v_c.emails))) then
+    raise exception 'COUPON_INVALID';
+  end if;
+  if v_c.product_ids is not null and not (p_product_id = any (v_c.product_ids)) then
+    raise exception 'COUPON_NOT_APPLICABLE';
+  end if;
+  if v_c.usage_limit is not null and v_c.used_count + v_c.reserved_count >= v_c.usage_limit then
+    raise exception 'COUPON_UNAVAILABLE';
+  end if;
+  v_d := least(v_p.price_php, case v_c.type
+           when 'percent' then round(v_p.price_php * v_c.value / 100.0)::integer else v_c.value end);
+  return jsonb_build_object('code', v_c.code, 'price_php', v_p.price_php, 'discount_php', v_d,
+                            'total_php', v_p.price_php - v_d);
+end $$;
+
+-- Unlock a course with a code that makes it free. One transaction.
+create or replace function public.redeem_coupon(
+  p_uid uuid, p_product_id uuid, p_code text, p_terms_accepted boolean
+) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_order jsonb;
+begin
+  v_order := public.create_order(p_uid, p_product_id, 'coupon', p_code, null, p_terms_accepted);
+  perform public.fulfil_order((v_order->>'order_id')::uuid, null, null);
+  return jsonb_build_object('order_no', v_order->>'order_no');
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Head admin
+-- ---------------------------------------------------------------------------
+create or replace function public.admin_coupons_list(p_admin uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+  perform public.admin_require_owner(p_admin);
+  return coalesce((select jsonb_agg(jsonb_build_object(
+    'id', c.id, 'code', c.code, 'percent', case when c.type = 'percent' then c.value end,
+    'fixed', case when c.type = 'fixed' then c.value end,
+    'usage_limit', c.usage_limit, 'used', c.used_count, 'reserved', c.reserved_count,
+    'expires_on', to_char(c.expires_at at time zone 'Asia/Manila' - interval '1 second', 'YYYY-MM-DD'),
+    'emails', coalesce(to_jsonb(c.emails), '[]'::jsonb), 'active', c.active, 'created_at', c.created_at,
+    'deletable', not exists (select 1 from public.orders o where o.coupon_id = c.id),
+    'status', case when not c.active then 'off'
+                   when c.expires_at <= now() then 'ended'
+                   when c.used_count >= c.usage_limit then 'used_up'
+                   else 'on' end)
+    order by c.created_at desc) from public.coupons c), '[]'::jsonb);
+end $$;
+
+-- p_data: code (new only), percent, usage_limit, expires_on (last valid day, Manila), emails[]
+create or replace function public.admin_coupon_save(p_admin uuid, p_id uuid, p_data jsonb) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_code    text := upper(btrim(coalesce(p_data->>'code', '')));
+  v_pct     integer;
+  v_limit   integer;
+  v_expires timestamptz;
+  v_emails  text[];
+  v_row     public.coupons;
+begin
+  perform public.admin_require_owner(p_admin);
+  if coalesce(p_data->>'percent', '') !~ '^[0-9]{1,3}$' or (p_data->>'percent')::integer not between 1 and 100 then
+    raise exception 'COUPON_PERCENT';
+  end if;
+  v_pct := (p_data->>'percent')::integer;
+  if nullif(p_data->>'usage_limit', '') is not null then
+    if p_data->>'usage_limit' !~ '^[0-9]{1,6}$' or (p_data->>'usage_limit')::integer < 1 then
+      raise exception 'COUPON_LIMIT';
+    end if;
+    v_limit := (p_data->>'usage_limit')::integer;
+  end if;
+  if nullif(p_data->>'expires_on', '') is not null then
+    begin
+      v_expires := ((p_data->>'expires_on')::date + 1)::timestamp at time zone 'Asia/Manila';
+    exception when others then raise exception 'COUPON_DATE';
+    end;
+    if v_expires <= now() then raise exception 'COUPON_DATE'; end if;
+  end if;
+  select array_agg(distinct lower(btrim(x))) into v_emails
+    from jsonb_array_elements_text(case when jsonb_typeof(p_data->'emails') = 'array'
+                                        then p_data->'emails' else '[]'::jsonb end) x
+   where btrim(x) <> '';
+  if cardinality(v_emails) > 200
+     or exists (select 1 from unnest(v_emails) x where x !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$') then
+    raise exception 'EMAIL_INVALID';
+  end if;
+
+  if p_id is null then
+    if v_code !~ '^[A-Z0-9_-]{3,32}$' then raise exception 'COUPON_CODE'; end if;
+    insert into public.coupons (code, type, value, usage_limit, expires_at, emails, created_by)
+    values (v_code, 'percent', v_pct, v_limit, v_expires, v_emails, p_admin)
+    on conflict (code) do nothing
+    returning * into v_row;
+    if not found then raise exception 'COUPON_EXISTS'; end if;
+  else
+    -- Orders keep their own discount, so changing a code never changes the past.
+    update public.coupons
+       set type = 'percent', value = v_pct, usage_limit = v_limit, expires_at = v_expires, emails = v_emails
+     where id = p_id
+    returning * into v_row;
+    if not found then raise exception 'COUPON_NOT_FOUND'; end if;
+  end if;
+  perform public.write_audit(p_admin, 'payments',
+    case when p_id is null then 'coupon_created' else 'coupon_changed' end, v_row.code,
+    jsonb_build_object('percent', v_pct, 'usage_limit', v_limit, 'expires_at', v_expires,
+                       'emails', coalesce(cardinality(v_emails), 0)));
+  return jsonb_build_object('id', v_row.id, 'code', v_row.code);
+end $$;
+
+create or replace function public.admin_coupon_active(p_admin uuid, p_id uuid, p_active boolean) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_code text;
+begin
+  perform public.admin_require_owner(p_admin);
+  update public.coupons set active = coalesce(p_active, false) where id = p_id returning code into v_code;
+  if not found then raise exception 'COUPON_NOT_FOUND'; end if;
+  perform public.write_audit(p_admin, 'payments',
+    case when p_active then 'coupon_on' else 'coupon_off' end, v_code);
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_coupon_delete(p_admin uuid, p_id uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_code text;
+begin
+  perform public.admin_require_owner(p_admin);
+  select code into v_code from public.coupons where id = p_id for update;
+  if not found then raise exception 'COUPON_NOT_FOUND'; end if;
+  if exists (select 1 from public.orders where coupon_id = p_id) then raise exception 'COUPON_USED'; end if;
+  delete from public.coupons where id = p_id;
+  perform public.write_audit(p_admin, 'payments', 'coupon_deleted', v_code);
+  return jsonb_build_object('ok', true);
+end $$;
+
+revoke execute on function
+  public.coupon_try(uuid), public.coupon_quote(uuid, uuid, text),
+  public.redeem_coupon(uuid, uuid, text, boolean), public.admin_coupons_list(uuid),
+  public.admin_coupon_save(uuid, uuid, jsonb), public.admin_coupon_active(uuid, uuid, boolean),
+  public.admin_coupon_delete(uuid, uuid)
+  from public, anon, authenticated;
+
+-- =======================================================================
+-- 0032_material_reader.sql
+-- =======================================================================
+-- 0032_material_reader.sql
+-- Reviewers are HTML, split into pages at upload and read one page at a time.
+-- Clients cannot read these tables: material_page() checks login, access,
+-- acceptance of the notice and a speed limit for every single page, and the
+-- Edge Function adds the reader's name, email and copy ID before sending it.
+
+create table public.material_versions (
+  id         uuid primary key default gen_random_uuid(),
+  product_id uuid not null references public.products(id) on delete cascade,
+  status     text not null default 'uploading' check (status in ('uploading','ready')),
+  file_name  text not null default '',
+  css        text not null default '',
+  page_count integer not null check (page_count between 1 and 1000),
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index material_versions_product_idx on public.material_versions (product_id, created_at desc);
+
+create table public.material_pages (
+  version_id uuid not null references public.material_versions(id) on delete cascade,
+  n          integer not null check (n >= 1),
+  title      text not null default '',
+  html       text not null,
+  notes      text not null default '',
+  w          integer not null check (w between 200 and 6000),
+  h          integer not null check (h between 100 and 60000),
+  primary key (version_id, n)
+);
+
+alter table public.products
+  add column material_version    uuid references public.material_versions(id) on delete set null,
+  add column material_free_pages integer not null default 5 check (material_free_pages between 0 and 50);
+
+grant select (material_free_pages) on public.products to anon, authenticated;
+
+-- One row per student and course: the traceable copy.
+create table public.material_copies (
+  copy_id     text primary key check (copy_id ~ '^AP-[0-9A-F]{4}-[0-9A-F]{4}$'),
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  product_id  uuid not null references public.products(id) on delete cascade,
+  accepted_at timestamptz,
+  created_at  timestamptz not null default now(),
+  unique (user_id, product_id)
+);
+
+-- Speed limit only; rows older than an hour are dropped.
+create table public.material_reads (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  at      timestamptz not null default now()
+);
+create index material_reads_user_idx on public.material_reads (user_id, at);
+
+alter table public.material_versions enable row level security;
+alter table public.material_pages    enable row level security;
+alter table public.material_copies   enable row level security;
+alter table public.material_reads    enable row level security;
+revoke all on public.material_versions, public.material_pages, public.material_copies, public.material_reads
+  from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Students
+-- ---------------------------------------------------------------------------
+create or replace function public.material_access(p_uid uuid, p_product_id uuid) returns text
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select case
+    when exists (select 1 from public.enrollments e
+                  where e.user_id = p_uid and e.product_id = p.id and e.status = 'active'
+                    and (e.expires_at is null or e.expires_at > now())) then 'full'
+    when p.status = 'published' and p.material_free_pages > 0 then 'preview'
+    else 'none' end
+    from public.products p where p.id = p_product_id;
+$$;
+
+create or replace function public.material_open(p_uid uuid, p_slug text) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_p      public.products;
+  v_u      public.profiles;
+  v_c      public.material_copies;
+  v_access text;
+begin
+  select * into v_u from public.profiles where id = p_uid;
+  if not found then raise exception 'PROFILE_NOT_FOUND'; end if;
+  if v_u.signup_completed_at is null then raise exception 'SIGNUP_INCOMPLETE'; end if;
+  select * into v_p from public.products where slug = p_slug and type = 'material';
+  v_access := public.material_access(p_uid, v_p.id);
+  if v_p.id is null or v_p.material_version is null or coalesce(v_access, 'none') = 'none' then
+    raise exception 'MATERIAL_NOT_FOUND';
+  end if;
+
+  select * into v_c from public.material_copies where user_id = p_uid and product_id = v_p.id;
+  while v_c.copy_id is null loop
+    insert into public.material_copies (copy_id, user_id, product_id)
+    select 'AP-' || left(x, 4) || '-' || substr(x, 5, 4), p_uid, v_p.id
+      from (select upper(replace(gen_random_uuid()::text, '-', '')) as x) r
+    on conflict do nothing;
+    select * into v_c from public.material_copies where user_id = p_uid and product_id = v_p.id;
+  end loop;
+
+  return jsonb_build_object(
+    'product_id', v_p.id, 'title', v_p.title, 'slug', v_p.slug, 'price_php', v_p.price_php,
+    'access', v_access, 'free_pages', v_p.material_free_pages, 'version', v_p.material_version,
+    'copy_id', v_c.copy_id, 'accepted', v_c.accepted_at is not null,
+    'name', v_u.display_name, 'email', v_u.email,
+    'pages', (select jsonb_agg(m.title order by m.n) from public.material_pages m where m.version_id = v_p.material_version));
+end $$;
+
+create or replace function public.material_accept(p_uid uuid, p_product_id uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  update public.material_copies set accepted_at = coalesce(accepted_at, now())
+   where user_id = p_uid and product_id = p_product_id;
+  if not found then raise exception 'MATERIAL_NOT_FOUND'; end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- One page. 60 a minute and 400 an hour are far above reading speed.
+-- Returns {"limited": true} instead of raising, so nothing is rolled back.
+create or replace function public.material_page(p_uid uuid, p_product_id uuid, p_n integer) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_p      public.products;
+  v_u      public.profiles;
+  v_c      public.material_copies;
+  v_m      public.material_pages;
+  v_access text;
+begin
+  select * into v_u from public.profiles where id = p_uid for update;
+  select * into v_p from public.products where id = p_product_id and type = 'material';
+  v_access := public.material_access(p_uid, v_p.id);
+  select * into v_c from public.material_copies where user_id = p_uid and product_id = v_p.id;
+  if v_c.copy_id is null or coalesce(v_access, 'none') = 'none' then raise exception 'MATERIAL_NOT_FOUND'; end if;
+  if v_access = 'preview' and p_n > v_p.material_free_pages then raise exception 'NO_ACCESS'; end if;
+  if p_n > 1 and v_c.accepted_at is null then raise exception 'NOTICE_REQUIRED'; end if;
+  select * into v_m from public.material_pages where version_id = v_p.material_version and n = p_n;
+  if not found then raise exception 'PAGE_NOT_FOUND'; end if;
+
+  delete from public.material_reads where user_id = p_uid and at < now() - interval '1 hour';
+  if (select count(*) >= 400 or count(*) filter (where at > now() - interval '1 minute') >= 60
+        from public.material_reads where user_id = p_uid) then
+    if not exists (select 1 from public.audit_log where action = 'material_speed_limit'
+                    and target = v_c.copy_id and at > now() - interval '1 hour') then
+      perform public.write_audit(null, 'access', 'material_speed_limit', v_c.copy_id,
+        jsonb_build_object('email', v_u.email, 'course', v_p.slug));
+    end if;
+    return jsonb_build_object('limited', true);
+  end if;
+  insert into public.material_reads (user_id) values (p_uid);
+
+  return jsonb_build_object('n', v_m.n, 'title', v_m.title, 'html', v_m.html, 'notes', v_m.notes, 'w', v_m.w, 'h', v_m.h,
+    'css', (select css from public.material_versions where id = v_m.version_id),
+    'name', v_u.display_name, 'email', v_u.email, 'copy_id', v_c.copy_id);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Admins (the Edge Function has checked the admin gate)
+-- ---------------------------------------------------------------------------
+create or replace function public.admin_material_start(
+  p_admin uuid, p_course uuid, p_file text, p_css text, p_count integer
+) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_id uuid;
+begin
+  if not exists (select 1 from public.products where id = p_course and type = 'material' and slug <> 'ale-cheat-sheet') then
+    raise exception 'COURSE_NOT_FOUND';
+  end if;
+  if p_count is null or p_count not between 1 and 1000 then raise exception 'MATERIAL_PAGES'; end if;
+  if char_length(coalesce(p_css, '')) > 2000000 then raise exception 'MATERIAL_TOO_BIG'; end if;
+  delete from public.material_versions where product_id = p_course and status = 'uploading';
+  insert into public.material_versions (product_id, file_name, css, page_count, created_by)
+  values (p_course, left(coalesce(p_file, ''), 200), coalesce(p_css, ''), p_count, p_admin) returning id into v_id;
+  return jsonb_build_object('version', v_id);
+end $$;
+
+create or replace function public.admin_material_put(p_version uuid, p_pages jsonb) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  perform 1 from public.material_versions where id = p_version and status = 'uploading' for update;
+  if not found then raise exception 'MATERIAL_NOT_FOUND'; end if;
+  insert into public.material_pages (version_id, n, title, html, notes, w, h)
+  select p_version, (x->>'n')::integer, left(coalesce(x->>'title', ''), 200), x->>'html',
+         left(coalesce(x->>'notes', ''), 20000), (x->>'w')::integer, (x->>'h')::integer
+    from jsonb_array_elements(p_pages) x
+  on conflict (version_id, n) do update
+     set title = excluded.title, html = excluded.html, notes = excluded.notes, w = excluded.w, h = excluded.h;
+  if (select sum(octet_length(html)) from public.material_pages where version_id = p_version) > 15 * 1024 * 1024 then
+    raise exception 'MATERIAL_TOO_BIG';
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Switch students to the new version in one step; keep the last three.
+create or replace function public.admin_material_finish(p_admin uuid, p_version uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_v public.material_versions;
+  v_slug text;
+begin
+  select * into v_v from public.material_versions where id = p_version and status = 'uploading' for update;
+  if not found then raise exception 'MATERIAL_NOT_FOUND'; end if;
+  if (select count(*) <> v_v.page_count or max(n) <> v_v.page_count from public.material_pages where version_id = p_version) then
+    raise exception 'MATERIAL_INCOMPLETE';
+  end if;
+  update public.material_versions set status = 'ready' where id = p_version;
+  -- material_path also marks the course as having its file (0029).
+  update public.products set material_version = p_version, material_pages = v_v.page_count,
+         material_path = 'html/' || p_version where id = v_v.product_id returning slug into v_slug;
+  delete from public.material_versions where product_id = v_v.product_id and status = 'ready' and id not in
+    (select id from public.material_versions where product_id = v_v.product_id and status = 'ready'
+      order by created_at desc limit 3) and id <> p_version;
+  perform public.write_audit(p_admin, 'courses', 'material_uploaded', v_slug,
+    jsonb_build_object('pages', v_v.page_count, 'file', v_v.file_name));
+  return jsonb_build_object('pages', v_v.page_count);
+end $$;
+
+create or replace function public.admin_material_info(p_course uuid) returns jsonb
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object('free_pages', p.material_free_pages, 'current', p.material_version,
+    'versions', coalesce((select jsonb_agg(jsonb_build_object('id', v.id, 'file', v.file_name,
+        'pages', v.page_count, 'created_at', v.created_at) order by v.created_at desc)
+      from public.material_versions v where v.product_id = p.id and v.status = 'ready'), '[]'::jsonb))
+    from public.products p where p.id = p_course;
+$$;
+
+create or replace function public.admin_material_set(p_admin uuid, p_course uuid, p_free integer, p_version uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_slug text;
+begin
+  if p_free is not null then
+    if p_free not between 0 and 50 then raise exception 'FREE_PAGES'; end if;
+    update public.products set material_free_pages = p_free where id = p_course and type = 'material' returning slug into v_slug;
+    if not found then raise exception 'COURSE_NOT_FOUND'; end if;
+  end if;
+  if p_version is not null then
+    update public.products p set material_version = v.id, material_pages = v.page_count, material_path = 'html/' || v.id
+      from public.material_versions v
+     where v.id = p_version and v.product_id = p.id and v.status = 'ready' and p.id = p_course
+    returning p.slug into v_slug;
+    if not found then raise exception 'MATERIAL_NOT_FOUND'; end if;
+  end if;
+  perform public.write_audit(p_admin, 'courses', 'material_changed', v_slug,
+    jsonb_build_object('free_pages', p_free, 'version', p_version));
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Who a leaked copy belongs to.
+create or replace function public.admin_copy_lookup(p_admin uuid, p_copy text) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v jsonb;
+begin
+  select jsonb_build_object('copy_id', c.copy_id, 'name', u.display_name, 'email', u.email, 'course', p.title,
+                            'opened', c.created_at, 'accepted', c.accepted_at) into v
+    from public.material_copies c join public.profiles u on u.id = c.user_id join public.products p on p.id = c.product_id
+   where c.copy_id = upper(btrim(p_copy));
+  if v is null then raise exception 'COPY_NOT_FOUND'; end if;
+  perform public.write_audit(p_admin, 'access', 'copy_looked_up', v->>'copy_id');
+  return v;
+end $$;
+
+revoke execute on function
+  public.material_access(uuid, uuid), public.material_open(uuid, text), public.material_accept(uuid, uuid),
+  public.material_page(uuid, uuid, integer), public.admin_material_start(uuid, uuid, text, text, integer),
+  public.admin_material_put(uuid, jsonb), public.admin_material_finish(uuid, uuid), public.admin_material_info(uuid),
+  public.admin_material_set(uuid, uuid, integer, uuid), public.admin_copy_lookup(uuid, text)
+  from public, anon, authenticated;
+
+-- =======================================================================
+-- 0033_exam_page.sql
+-- =======================================================================
+-- 0033_exam_page.sql
+-- What the exam page reads. Starting, autosaving, grading and auto-submit are
+-- in 0021; these add the reads around them. Correct answers leave the
+-- database only after an attempt is submitted (exam_review), and only as far
+-- as the answer_reveal_mode setting allows.
+
+-- Before starting: the quiz, how many attempts are left, an open attempt, past results.
+create or replace function public.exam_info(p_uid uuid, p_quiz uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_q    public.quizzes;
+  v_p    public.products;
+  v_e    public.enrollments;
+  v_free boolean;
+begin
+  select * into v_q from public.quizzes where id = p_quiz and status = 'published';
+  if not found then raise exception 'QUIZ_NOT_FOUND'; end if;
+  select p.* into v_p from public.pack_quizzes k join public.products p on p.id = k.product_id
+   where k.quiz_id = p_quiz order by (p.type = 'free') desc, p.created_at limit 1;
+  v_free := exists (select 1 from public.pack_quizzes k join public.products p on p.id = k.product_id
+                     where k.quiz_id = p_quiz and p.type = 'free' and p.status = 'published');
+  select e.* into v_e from public.enrollments e join public.pack_quizzes k on k.product_id = e.product_id
+   where k.quiz_id = p_quiz and e.user_id = p_uid and e.status = 'active'
+     and (e.expires_at is null or e.expires_at > now())
+     and (e.attempts_allowed is null or e.attempts_used < e.attempts_allowed)
+   order by e.created_at limit 1;
+  return jsonb_build_object(
+    'quiz_id', v_q.id, 'title', v_q.title, 'subject', v_q.subject, 'time_limit_sec', v_q.time_limit_sec,
+    'questions', (select count(*) from public.questions where quiz_id = p_quiz and status = 'published'),
+    'product_slug', v_p.slug, 'product_title', v_p.title, 'free', v_free,
+    'can_start', v_free or v_e.id is not null,
+    'attempts_left', case when v_free then null when v_e.attempts_allowed is null then null
+                          else v_e.attempts_allowed - v_e.attempts_used end,
+    'open_attempt', (select id from public.attempts where user_id = p_uid and quiz_id = p_quiz and status = 'in_progress'),
+    'other_open', exists (select 1 from public.attempts where user_id = p_uid and quiz_id <> p_quiz and status = 'in_progress'
+                            and (ends_at is null or ends_at > now())),
+    'past', coalesce((select jsonb_agg(jsonb_build_object('attempt_id', a.id, 'attempt_no', a.attempt_no,
+               'pct', case when a.total > 0 then round(a.score * 100.0 / a.total)::integer else 0 end,
+               'submitted_at', a.submitted_at) order by a.submitted_at desc)
+             from public.attempts a where a.user_id = p_uid and a.quiz_id = p_quiz and a.status = 'submitted'), '[]'::jsonb));
+end $$;
+
+-- An open attempt: its questions (no answers) and what was saved so far.
+create or replace function public.exam_load(p_uid uuid, p_attempt uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_a public.attempts;
+begin
+  select * into v_a from public.attempts where id = p_attempt and user_id = p_uid;
+  if not found then raise exception 'ATTEMPT_NOT_FOUND'; end if;
+  if v_a.status = 'in_progress' and v_a.ends_at is not null and v_a.ends_at <= now() then
+    perform public.submit_attempt(v_a.id, null, true);
+    select * into v_a from public.attempts where id = p_attempt;
+  end if;
+  return jsonb_build_object(
+    'attempt_id', v_a.id, 'quiz_id', v_a.quiz_id, 'attempt_no', v_a.attempt_no, 'status', v_a.status,
+    'title', (select title from public.quizzes where id = v_a.quiz_id),
+    'started_at', v_a.started_at, 'ends_at', v_a.ends_at, 'server_now', now(),
+    'questions', case when v_a.status = 'in_progress' then (
+      select jsonb_agg(jsonb_build_object('id', q.id, 'text', q.question_text, 'options', q.options,
+                                          'subject', q.subject, 'topic', q.topic) order by u.o)
+        from unnest(v_a.question_ids) with ordinality u(id, o) join public.questions q on q.id = u.id) end,
+    'answers', coalesce((select jsonb_agg(jsonb_build_object('question_id', question_id, 'choice', choice, 'flagged', flagged))
+                           from public.attempt_answers where attempt_id = v_a.id), '[]'::jsonb));
+end $$;
+
+-- After submitting: the result and every item with the student's choice.
+create or replace function public.exam_review(p_uid uuid, p_attempt uuid) returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_a    public.attempts;
+  v_mode text := coalesce((select value from public.settings where key = 'answer_reveal_mode'), 'answered_only');
+begin
+  select * into v_a from public.attempts where id = p_attempt and user_id = p_uid;
+  if not found then raise exception 'ATTEMPT_NOT_FOUND'; end if;
+  if v_a.status <> 'submitted' then raise exception 'ATTEMPT_OPEN'; end if;
+  return public.attempt_result(v_a) || jsonb_build_object(
+    'title', (select title from public.quizzes where id = v_a.quiz_id),
+    'reveal', v_mode,
+    'items', (select jsonb_agg(jsonb_build_object(
+        'id', q.id, 'text', q.question_text, 'options', q.options, 'topic', q.topic, 'subject', q.subject,
+        'choice', aa.choice, 'flagged', coalesce(aa.flagged, false),
+        'correct', aa.choice is not null and aa.choice = q.correct_index,
+        'correct_index', case when v_mode = 'all' or (v_mode = 'answered_only' and aa.choice is not null) then q.correct_index end,
+        'explanation', case when v_mode = 'all' or (v_mode = 'answered_only' and aa.choice is not null) then q.explanation end)
+        order by u.o)
+      from unnest(v_a.question_ids) with ordinality u(id, o)
+      join public.questions q on q.id = u.id
+      left join public.attempt_answers aa on aa.attempt_id = v_a.id and aa.question_id = q.id));
+end $$;
+
+revoke execute on function public.exam_info(uuid, uuid), public.exam_load(uuid, uuid), public.exam_review(uuid, uuid)
+  from public, anon, authenticated;
+
+-- =======================================================================
 -- Backfill: profiles for auth users created before the signup trigger
 -- =======================================================================
 insert into public.profiles (id, email, ref_code)

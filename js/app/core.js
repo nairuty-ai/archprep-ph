@@ -50,6 +50,7 @@ export function formatDate(value, opts = { month: 'short', day: 'numeric', year:
 }
 
 export function toast(message, ms = 4000) {
+  document.querySelector('body > .toast')?.remove(); // one at a time
   const t = el('div', { class: 'toast', text: message, attrs: { role: 'status' } });
   document.body.appendChild(t);
   setTimeout(() => t.remove(), ms);
@@ -67,6 +68,11 @@ export function setBusy(btn, on) {
 export function param(name) {
   return new URLSearchParams(location.search).get(name);
 }
+
+// Student pages that exist. Until one does, its buttons say "Opening soon"
+// instead of leading to a missing page.
+const READY = { checkout: false };
+export const pageReady = (href) => READY[/^[a-z]+(?=\.html)/.exec(href)?.[0]] ?? true;
 
 // ---------------------------------------------------------------------------
 // Product vocabulary (BACKEND_RULES.md §1)
@@ -131,7 +137,7 @@ export function thumb(product, cls = 'thumb') {
 
 const PRODUCT_COLS =
   'id,slug,type,subject,title,subtitle,description,price_php,thumbnail_path,includes,' +
-  'status,sort_order,access_mode,attempts_per_purchase,material_pages';
+  'status,sort_order,access_mode,attempts_per_purchase,material_pages,material_free_pages';
 
 export class ApiError extends Error {
   constructor(code, message, details = null) {

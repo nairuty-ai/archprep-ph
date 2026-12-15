@@ -1,5 +1,5 @@
 -- verify-schema.sql
--- Post-apply verification for the v2 schema (migrations 0001-0026).
+-- Post-apply verification for the v2 schema (migrations 0001-0033).
 --
 -- Read-only apart from objects in pg_temp, so it is safe to run against
 -- staging or production:
@@ -65,7 +65,7 @@ create or replace function pg_temp.v2_tables() returns text[] language sql immut
   select array[
     'admins','attempt_answers','attempts','audit_log','auth_events','auth_locks',
     'balance_ledger','bank_deposits','consents','content_page_versions','content_pages',
-    'coupon_reservations','coupons','enrollments','incidents','issues','job_interests','orders','outbox','pack_quizzes',
+    'coupon_reservations','coupon_tries','coupons','enrollments','incidents','issues','job_interests','material_copies','material_pages','material_reads','material_versions','orders','outbox','pack_quizzes',
     'payment_events','payouts','products','profiles','questions','quizzes',
     'referrals','sessions','settings','topics']::text[];
 $$;
@@ -166,8 +166,8 @@ begin
   for r in
     select * from (values
       -- table, role, expected (null = every column)
-      ('products',        'anon',          pg_temp.cols_except('products', array['material_path'])),
-      ('products',        'authenticated', pg_temp.cols_except('products', array['material_path'])),
+      ('products',        'anon',          pg_temp.cols_except('products', array['material_path','material_version'])),
+      ('products',        'authenticated', pg_temp.cols_except('products', array['material_path','material_version'])),
       ('quizzes',         'anon',          null),
       ('quizzes',         'authenticated', null),
       ('pack_quizzes',    'anon',          null),
@@ -195,6 +195,9 @@ begin
       ('auth_events',     'authenticated', '(none)'),
       ('auth_locks',      'authenticated', '(none)'),
       ('coupon_reservations', 'authenticated', '(none)'),
+      ('coupon_tries',    'authenticated', '(none)'),
+      ('material_pages',  'authenticated', '(none)'),
+      ('material_copies', 'authenticated', '(none)'),
       ('job_interests',   'anon',          '(none)'),
       ('job_interests',   'authenticated', '(none)'),
       ('content_pages',   'anon',          null),
@@ -238,7 +241,7 @@ select pg_temp.chk('G. writes', 'client INSERT/UPDATE/DELETE/TRUNCATE anywhere',
 -- H. Routine EXECUTE
 -- ---------------------------------------------------------------------------
 select pg_temp.chk('H. routines', 'routines executable by anon/authenticated',
-  'leaderboard',
+  'cheat_sheet_full,cheat_sheet_public,leaderboard',
   (select coalesce(string_agg(distinct p.proname, ',' order by p.proname), '(none)')
      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public'

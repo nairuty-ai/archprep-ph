@@ -10,6 +10,7 @@
  */
 
 import { scoreVerdict } from './gwa.mjs';
+import { CHEAT_PRICE } from './lock.mjs';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -47,6 +48,7 @@ function context(ctx = {}) {
     baseHref: ctx.baseHref || '/',
     updatedAt: ctx.updatedAt || null,
     preview: !!ctx.preview,
+    cheatProduct: ctx.cheatProduct || null,
     courseHref: ctx.courseHref || (() => 'catalog.html'),
   };
 }
@@ -207,7 +209,7 @@ export function renderGuideBody(g, ctxIn) {
         <a class="toc-card" href="ale-guide/cheat-sheet">
           <span class="mono-label primary">QUICK REFERENCE</span>
           <strong>ALE cheat sheet →</strong>
-          <span>Every key fact on one printable page</span>
+          <span>Key facts by subject, on one page</span>
         </a>
         <nav aria-label="On this page">
           <div class="mono-label toc-title">ON THIS PAGE</div>
@@ -391,6 +393,7 @@ export const CHEAT_NOTE = 'Study aid only, not for use inside the exam room. Bas
 
 /** Number of facts on one card. */
 export function cardFacts(c) {
+  if (c.locked) return c.facts;
   if (c.type === 'compare') return c.left.items.length + c.right.items.length;
   return c.rows.length;
 }
@@ -405,11 +408,14 @@ export function cheatCount(cards, filter) {
   return `${shown.length} card${shown.length === 1 ? '' : 's'} · ${facts} fact${facts === 1 ? '' : 's'}`;
 }
 
-function cardHtml(c, tags, hidden) {
+export function cardHtml(c, tags, hidden) {
   const t = tags[c.tag];
   const tag = `<span class="cs-tag" style="background:${esc(t.bg)};color:${esc(t.fg)}">${esc(t.label)}</span>`;
   let inner = '';
-  if (c.type === 'terms') {
+  if (c.locked) {
+    // Placeholder bars, not blurred text: the real facts are not in the page.
+    inner = `<div class="cs-locked"><div class="cs-blur" aria-hidden="true">${'<span></span>'.repeat(Math.min(c.facts, 7))}</div><p><span aria-hidden="true">🔒</span> ${c.facts} facts in the full cheat sheet</p></div>`;
+  } else if (c.type === 'terms') {
     inner = `<dl class="cs-terms">${c.rows.map((r) => `<div><dt>${esc(r.term)}</dt><dd>${esc(r.meaning)}</dd></div>`).join('')}</dl>`;
   } else if (c.type === 'compare') {
     inner = `<div class="cs-vs">
@@ -427,11 +433,31 @@ function cardHtml(c, tags, hidden) {
       </article>`;
 }
 
+export const recapHtml = (recap) => `<ol>${recap.map((r, i) => `<li><span class="toc-n">${pad2(i + 1)}</span>${esc(r)}</li>`).join('')}</ol>`;
+
+/** The offer. The buy button is live only while the product is published. */
+function unlockBox(c, ctx) {
+  const n = c.cards.filter((x) => x.locked).length;
+  const p = ctx.cheatProduct;
+  return `<section class="cs-unlock" data-unlock>
+        <div class="stack gap-6">
+          <h2>Unlock the other half</h2>
+          <p>${n} more cards for Subjects B and C, plus the night-before recap. ₱${esc(p ? p.price_php : CHEAT_PRICE)}, or free with any subject reviewer or full mock board.</p>
+        </div>
+        <div class="row gap-10 wrap-flex">
+          ${p ? `<a class="btn btn--light" href="product.html?slug=${encodeURIComponent(p.slug)}">Unlock for ₱${esc(p.price_php)}</a>
+          <a class="btn btn--outline-light" href="catalog.html">See courses</a>` : '<span class="cs-soon">Opening soon</span>'}
+          <a class="btn btn--outline-light" href="login.html">I own it: log in</a>
+        </div>
+      </section>`;
+}
+
 export function renderCheatBody(c, ctxIn, filterIn) {
   const ctx = context(ctxIn);
   const filter = normaliseFilter(filterIn);
   const updated = monthLabel(c.updated);
   const host = ctx.origin.replace(/^https?:\/\//, '');
+  const locked = c.cards.some((x) => x.locked);
   const showTail = filter === 'all' || filter === 'X';
   return `    <section class="cs-head">
       <div class="cs-head-inner">
@@ -443,7 +469,6 @@ export function renderCheatBody(c, ctxIn, filterIn) {
             <p>The facts, terms and distinctions that come up most, grouped by subject. Use it for last-week review, not as a substitute for the reviewers.</p>
           </div>
           <div class="row gap-10 wrap-flex cs-actions">
-            <button type="button" class="btn btn--secondary" data-print>Print / save PDF</button>
             <a class="btn btn--primary" href="${esc(ctx.courseHref(6))}">Test yourself free</a>
           </div>
         </div>
@@ -464,6 +489,7 @@ export function renderCheatBody(c, ctxIn, filterIn) {
       <div class="cs-cards">
       ${c.cards.map((card) => cardHtml(card, c.tags, filter !== 'all' && card.tag !== filter)).join('\n      ')}
       </div>
+      ${locked ? unlockBox(c, ctx) : ''}
       <div class="cs-tail" data-tail${showTail ? '' : ' hidden'}>
         <section class="cs-traps">
           <h2>Easy to mix up</h2>
@@ -471,18 +497,18 @@ export function renderCheatBody(c, ctxIn, filterIn) {
         </section>
         <section class="cs-recap">
           <h2>Night-before recap</h2>
-          <ol>${c.recap.map((r, i) => `<li><span class="toc-n">${pad2(i + 1)}</span>${esc(r)}</li>`).join('')}</ol>
+          ${c.recap.length ? recapHtml(c.recap) : '<p data-recap-lock><span aria-hidden="true">🔒</span> Included in the full cheat sheet.</p>'}
         </section>
       </div>
       <p class="cs-note">${esc(CHEAT_NOTE)} <a href="https://www.prc.gov.ph" target="_blank" rel="noopener">prc.gov.ph</a>.</p>
-      <p class="print-only cs-print-foot">${esc(host)}${CHEAT_PATH} · Study aid only</p>
-    </div>`;
+    </div>
+    <p class="print-only cs-print-block">The ALE cheat sheet is for online viewing only. Open it at ${esc(host)}${CHEAT_PATH}</p>`;
 }
 
 export function renderCheatPage(c, ctxIn, filter) {
   const ctx = context(ctxIn);
   const url = ctx.origin + CHEAT_PATH;
-  const description = 'Printable ALE cheat sheet: the key numbers, terms and easy-to-confuse distinctions for Subjects A, B and C, plus a night-before recap for the licensure exam.';
+  const description = 'ALE cheat sheet: the key numbers, terms and easy-to-confuse distinctions for Subjects A, B and C, plus a night-before recap for the licensure exam.';
   const ld = [
     {
       '@context': 'https://schema.org', '@type': 'Article',

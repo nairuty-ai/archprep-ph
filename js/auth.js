@@ -3,7 +3,7 @@
  * Three route classes (Requirement 31, 10):
  *   public      — anyone can see the page; show login CTA when no session
  *   gated       — requires a session; redirect to login with return URL if absent
- *   admin-only  — requires session AND is_admin = true
+ *   admin-only  — requires session AND being on the admins allowlist
  *
  * Usage:
  *   import { requireSession, requireAdmin, initNav, signOut } from './auth.js';
@@ -65,23 +65,14 @@ export async function requireSession() {
 }
 
 /**
- * For admin pages: ensure a session AND profiles.is_admin = true.
- * Returns the user object. Renders an access-denied state if not admin.
+ * For admin pages: ensure a session AND that the server says it is an admin.
+ * The allowlist is not client-readable, and every admin function checks again,
+ * so this only decides what to render. Throws ApiError `not_admin` for others.
  */
 export async function requireAdmin() {
   const user = await requireSession();
-
-  // Check is_admin from the profiles table (client can read its own row).
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('is_admin')
-    .eq('id', user.id)
-    .single();
-
-  if (error || !data?.is_admin) {
-    // Render access denied rather than redirect — admin.html handles this.
-    throw Object.assign(new Error('not_admin'), { code: 'not_admin' });
-  }
+  const { admin } = await import('./api.js');
+  await admin.me();
   return user;
 }
 
@@ -124,13 +115,10 @@ async function renderNavActions(user) {
   if (user) {
     const { data } = await supabase
       .from('profiles')
-      .select('display_name,is_admin')
+      .select('display_name')
       .eq('id', user.id)
       .single();
     displayName = data?.display_name || user.email?.split('@')[0] || 'My Account';
-    // Stash is_admin in sessionStorage so admin.html can check it quickly.
-    if (data?.is_admin) sessionStorage.setItem('is_admin', '1');
-    else sessionStorage.removeItem('is_admin');
   }
 
   const navActions = $('#nav-actions') || $('#nav-end');

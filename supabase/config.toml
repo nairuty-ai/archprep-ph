@@ -119,3 +119,24 @@ verify_jwt = false
 
 [functions.admin-content]
 verify_jwt = true
+
+[functions.admin-courses]
+verify_jwt = true
+
+[functions.admin-team]
+verify_jwt = true
+
+[functions.admin-coupons]
+verify_jwt = true
+
+[functions.coupon]
+verify_jwt = true
+
+[functions.material]
+verify_jwt = true
+
+[functions.admin-material]
+verify_jwt = true
+
+[functions.exam]
+verify_jwt = true

@@ -19,6 +19,7 @@
  */
 
 import { renderGuidePage, renderCheatPage, normaliseFilter, siteOrigin } from '../js/app/content/render.mjs';
+import { CHEAT_PRODUCT, lockSheet } from '../js/app/content/lock.mjs';
 import { courseResolver } from '../js/app/content/courses.mjs';
 
 const FRESH_SECONDS = 60;
@@ -50,12 +51,23 @@ async function rest(env, fetchFn, pathAndQuery) {
   return res.json();
 }
 
+/** The public half of the cheat sheet (0028), or the row before 0028 is applied. */
+async function cheatRow(env, fetchFn) {
+  try {
+    const r = await rest(env, fetchFn, 'rpc/cheat_sheet_public');
+    return r ? [r] : [];
+  } catch {
+    return rest(env, fetchFn, 'content_pages?select=slug,json,updated_at&slug=eq.ale-cheatsheet');
+  }
+}
+
 /** Settings, page row and products in parallel. page is null while the flag is off. */
 export async function loadContent(env, fetchFn, slug) {
   const [settingsRows, pageRows, products] = await Promise.all([
     rest(env, fetchFn, 'settings?select=key,value&key=in.(content_pages_enabled,site_domain)'),
-    rest(env, fetchFn, `content_pages?select=slug,json,updated_at&slug=eq.${encodeURIComponent(slug)}`),
-    rest(env, fetchFn, 'products?select=slug,type,subject,status&status=eq.published&order=sort_order.asc')
+    slug === 'ale-cheatsheet' ? cheatRow(env, fetchFn)
+      : rest(env, fetchFn, `content_pages?select=slug,json,updated_at&slug=eq.${encodeURIComponent(slug)}`),
+    rest(env, fetchFn, 'products?select=slug,type,subject,status,price_php&status=eq.published&order=sort_order.asc')
       .catch(() => []),
   ]);
   const settings = Object.fromEntries(settingsRows.map((r) => [r.key, r.value]));
@@ -108,8 +120,9 @@ export async function handle(request, env, deps = {}) {
 
   const filter = route.kind === 'cheat' ? normaliseFilter(url.searchParams.get('f') || 'all') : null;
   const keyUrl = `${url.origin}${route.path}${filter && filter !== 'all' ? `?f=${filter}` : ''}`;
-  const freshKey = new Request(keyUrl);
-  const staleKey = new Request(`${keyUrl}${keyUrl.includes('?') ? '&' : '?'}__stale=1`);
+  const v = keyUrl.includes('?') ? '&v=2' : '?v=2'; // v2: no unlocked copies from before the lock
+  const freshKey = new Request(keyUrl + v);
+  const staleKey = new Request(`${keyUrl}${v}&__stale=1`);
 
   let res = cache ? await cache.match(freshKey) : null;
   if (!res) {
@@ -122,8 +135,9 @@ export async function handle(request, env, deps = {}) {
           origin: siteOrigin(settings.site_domain, url.origin),
           updatedAt: page.updated_at,
           courseHref: courseResolver(products),
+          cheatProduct: products.find((p) => p.slug === CHEAT_PRODUCT) || null,
         };
-        const html = route.kind === 'guide' ? renderGuidePage(page.json, ctx) : renderCheatPage(page.json, ctx, filter);
+        const html = route.kind === 'guide' ? renderGuidePage(page.json, ctx) : renderCheatPage(lockSheet(page.json), ctx, filter);
         res = htmlResponse(html, FRESH_SECONDS);
         if (cache) waitUntil(cache.put(staleKey, htmlResponse(html, STALE_SECONDS)));
       }

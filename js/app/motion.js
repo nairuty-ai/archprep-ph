@@ -71,14 +71,16 @@ function slideshow(box) {
 
   // Each later slide is fetched and decoded off the main thread one slide
   // ahead (about 5s before it shows), never during page load.
-  const ready = new Set([0]);
+  const ready = new Map([[0, Promise.resolve()]]);
   function prepare(i) {
     const slide = slides[i];
-    if (ready.has(i) || !slide.dataset.src) return;
-    ready.add(i);
+    if (ready.has(i)) return ready.get(i);
+    if (!slide.dataset.src) return Promise.resolve();
     const img = new Image();
     img.src = slide.dataset.src;
-    img.decode().catch(() => {}).then(() => { slide.style.backgroundImage = `url("${slide.dataset.src}")`; });
+    const done = img.decode().catch(() => {}).then(() => { slide.style.backgroundImage = `url("${slide.dataset.src}")`; });
+    ready.set(i, done);
+    return done;
   }
 
   const dots = document.createElement('div');
@@ -89,15 +91,29 @@ function slideshow(box) {
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('aria-label', `Show slide ${i + 1}`);
-    b.addEventListener('click', () => { prepare(i); show(i); restart(); });
+    b.addEventListener('click', () => { go(i); restart(); });
     dots.appendChild(b);
   });
   box.appendChild(dots);
 
+  // Never fade to a photo that has not loaded yet; the last request wins.
+  let wanted = 0;
+  async function go(i) {
+    wanted = (i + slides.length) % slides.length;
+    const mine = wanted;
+    await prepare(mine);
+    if (mine === wanted && mine !== current) show(mine);
+  }
+
   function show(i) {
-    slides[current].classList.remove('is-active');
-    current = (i + slides.length) % slides.length;
+    const old = slides[current];
+    current = i;
     const slide = slides[current];
+    if (old !== slide) {
+      old.classList.replace('is-active', 'is-leaving');
+      setTimeout(() => old.classList.remove('is-leaving'), 1000);
+    }
+    slide.classList.remove('is-leaving');
     // Re-trigger the slow zoom on the incoming slide.
     slide.style.animation = 'none';
     void slide.offsetWidth;
@@ -111,7 +127,7 @@ function slideshow(box) {
   const running = () => motionOk() && visible && !document.hidden;
   function restart() {
     clearInterval(timer);
-    timer = running() ? setInterval(() => show(current + 1), 5000) : null;
+    timer = running() ? setInterval(() => go(current + 1), 5000) : null;
   }
 
   document.addEventListener('visibilitychange', restart);

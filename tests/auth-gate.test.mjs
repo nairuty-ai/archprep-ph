@@ -3,8 +3,8 @@
  * The gates themselves (supabase/functions/_shared/auth.ts and admin.ts) are
  * TypeScript running under Deno, which is not installed here. Their decision
  * logic therefore lives in two pure ESM modules that Deno and Node both load —
- * jwt.mjs for token verification, postgrest.mjs for the `profiles.is_admin`
- * read — and those are what this file exercises, against the same seven token
+ * jwt.mjs for token verification, postgrest.mjs for the `is_admin()`
+ * check — and those are what this file exercises, against the same seven token
  * variants tests/helpers/tokens.mjs mints for the property test in task 11.9.
  *
  * Requirements 4.1, 4.2, 4.3, 26.4, 26.5, 26.7.
@@ -34,8 +34,9 @@ import {
 } from '../supabase/functions/_shared/jwt.mjs';
 
 import {
-  adminFlagQueryUrl,
-  hasAdminTrue,
+  adminCheckRequest,
+  adminState,
+  signedInWithPassword,
 } from '../supabase/functions/_shared/postgrest.mjs';
 
 const ISSUERS = expectedIssuers({ issuer: jwtIssuer() });
@@ -216,41 +217,36 @@ test('no configured issuer means no token can be verified', async () => {
 // Admin flag read (Requirements 26.4, 26.5, 26.7)
 // ---------------------------------------------------------------------------
 
-test('the admin flag query reads one column for one verified uid', () => {
+test('the admin check asks admin_gate about one verified uid', () => {
   const uid = randomUUID();
-  const url = adminFlagQueryUrl('https://abc.supabase.co/', uid);
-
-  const parsed = new URL(url);
-  assert.equal(parsed.origin + parsed.pathname, 'https://abc.supabase.co/rest/v1/profiles');
-  assert.equal(parsed.searchParams.get('select'), 'is_admin');
-  assert.equal(parsed.searchParams.get('id'), `eq.${uid}`);
-  assert.equal(parsed.searchParams.get('limit'), '1');
+  const { url, body } = adminCheckRequest('https://abc.supabase.co/', uid);
+  assert.equal(url, 'https://abc.supabase.co/rest/v1/rpc/admin_gate');
+  assert.deepEqual(JSON.parse(body), { p_uid: uid });
 });
 
-test('the admin flag query refuses anything that is not a verified uuid', () => {
+test('the admin check refuses anything that is not a verified uuid', () => {
   for (const uid of ['', 'not-a-uuid', '*', "' or true--", null, undefined]) {
-    assert.throws(() => adminFlagQueryUrl('https://abc.supabase.co', uid), TypeError);
+    assert.throws(() => adminCheckRequest('https://abc.supabase.co', uid), TypeError);
   }
 });
 
-test('only a boolean true grants admin', () => {
-  assert.equal(hasAdminTrue([{ is_admin: true }]), true);
-  assert.equal(hasAdminTrue({ is_admin: true }), true);
-
-  for (const body of [
-    [],
-    null,
-    undefined,
-    'true',
-    [{ is_admin: false }],
-    [{ is_admin: null }],
-    [{ is_admin: 'true' }],
-    [{ is_admin: 1 }],
-    [{}],
-    [{ id: 'x' }],
-  ]) {
-    assert.equal(hasAdminTrue(body), false, `should not grant admin: ${JSON.stringify(body)}`);
+test('only an explicit, ready admin row grants access', () => {
+  const ok = { admin: true, ready: true, email: 'a@b.ph', role: 'admin', must_change: false };
+  assert.deepEqual(adminState(ok), { email: 'a@b.ph', role: 'admin', mustChange: false });
+  // Unknown must_change counts as still temporary.
+  assert.equal(adminState({ ...ok, must_change: undefined }).mustChange, true);
+  for (const body of [true, null, undefined, 'true', [], [ok], {}, { admin: false }, { ...ok, admin: 'true' },
+    { ...ok, ready: false }, { ...ok, role: 'root' }, { ...ok, email: null }]) {
+    assert.equal(adminState(body), null, JSON.stringify(body));
   }
+});
+
+test('only a password sign-in counts for the portal', () => {
+  assert.equal(signedInWithPassword({ amr: [{ method: 'password', timestamp: 1 }] }), true);
+  for (const amr of [undefined, null, 'password', [], ['x'], [null], [{ method: 'otp' }], [{ method: 'recovery' }], [{ method: 'magiclink' }]]) {
+    assert.equal(signedInWithPassword({ amr }), false);
+  }
+  assert.equal(signedInWithPassword(undefined), false);
 });
 
 test('an is_admin claim in the token is carried but never decides', async () => {
@@ -259,9 +255,9 @@ test('an is_admin claim in the token is carried but never decides', async () => 
   const verified = await verifyAccessToken(token, verifyOptions());
 
   // A caller can put anything in a claim, and a correctly signed token proves
-  // only who signed it. The gate's decision input is the profiles row, which is
-  // the only value hasAdminTrue() ever sees.
+  // only who signed it. The gate's decision input is the is_admin() result, which is
+  // the only value adminState() ever sees.
   assert.equal(verified.claims.is_admin, true, 'the claim rides along');
   assert.equal(verified.uid, sub, 'identity still comes from sub');
-  assert.equal(hasAdminTrue([{ is_admin: false }]), false, 'the row is what decides');
+  assert.equal(adminState({ admin: false }), null, 'the allowlist is what decides');
 });

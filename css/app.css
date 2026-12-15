@@ -634,7 +634,8 @@ select.input { appearance: auto; }
 /* 1. Home hero: copy staggers in 90ms apart, image settles from 1.02. */
 .motion-ready .hero-in { opacity: 0; animation: fade-up 700ms var(--ease) both; animation-delay: calc(var(--i, 0) * 90ms); }
 .motion-ready .hero-media { animation: hero-image 1100ms var(--ease) 120ms both; }
-.motion-ready .hero-slide.is-active { animation: slow-zoom 7s ease-out both; }
+/* The outgoing slide keeps its zoom until it has faded, so it never jumps. */
+.motion-ready .hero-slide.is-active, .motion-ready .hero-slide.is-leaving { animation: slow-zoom 7s ease-out both; }
 
 /* 2. Scroll reveal. motion.js marks only off-screen targets .reveal-pending
    (so nothing already visible ever blinks), then swaps it for .is-revealing
@@ -731,3 +732,32 @@ select.input { appearance: auto; }
   .exam-block .btn { flex: 1; }
 }
 .promo a { color: #a9c1ee; font-size: 12px; text-decoration: underline; }
+
+/* Home posters */
+.posters { padding: 32px 64px 0; display: flex; flex-direction: column; gap: 10px; }
+.poster-track { list-style: none; margin: 0; padding: 4px; display: flex; gap: 16px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.poster-track::-webkit-scrollbar { display: none; }
+.poster { flex: 0 0 calc((100% - 32px) / 2.5); border-radius: 16px; overflow: hidden; position: relative; }
+.poster[hidden] { display: none; }
+.poster::after { content: ''; position: absolute; right: -70px; bottom: -70px; width: 210px; height: 210px; border: 26px solid currentColor; opacity: .1; transform: rotate(45deg); pointer-events: none; }
+.poster a { display: flex; flex-direction: column; gap: 6px; min-height: 290px; padding: 26px; color: inherit; text-decoration: none !important; }
+.poster-eyebrow { font: 600 12px/1.4 var(--mono); letter-spacing: .08em; }
+.poster-big { font-size: clamp(50px, 5.4vw, 80px); line-height: 1; font-weight: 800; letter-spacing: -.045em; white-space: nowrap; }
+.poster strong { font-size: 21px; line-height: 1.2; font-weight: 800; }
+.poster-text { font-size: 15px; line-height: 1.45; max-width: 38ch; }
+.poster-cta { margin-top: auto; padding-top: 12px; font-weight: 800; }
+.poster--red { background: #9b2a1f; color: #fff; }
+.poster--navy { background: var(--navy); color: #fff; }
+.poster--amber { background: var(--amber); color: var(--ink); }
+.poster--blue { background: var(--primary); color: #fff; }
+.poster--ink { background: var(--ink); color: #fff; }
+.poster--teal { background: #0f5a63; color: #fff; }
+.poster--green { background: #1b6b45; color: #fff; }
+.poster-nav { display: flex; gap: 8px; justify-content: flex-end; }
+.poster-pause[hidden] { display: none; }
+.poster-pause, .poster-btn { border: 1px solid var(--border-strong); background: #fff; color: var(--ink); border-radius: var(--r-pill); font: 700 13px/1 var(--font); min-height: 40px; padding: 0 16px; cursor: pointer; }
+.poster-btn { width: 40px; padding: 0; font-size: 16px; }
+.poster-pause { min-width: 76px; }
+.poster-btn:hover, .poster-pause:hover { border-color: var(--ink); }
+@media (max-width: 900px) { .poster { flex-basis: 60%; } }
+@media (max-width: 720px) { .posters { padding: 24px 16px 0; } .poster { flex-basis: 86%; } .poster a { min-height: 260px; padding: 22px; } }

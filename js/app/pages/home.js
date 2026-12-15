@@ -9,6 +9,7 @@ import { el, $, $$, peso, formatDate, getCatalog } from '../core.js';
 import { mountShell } from '../shell.js';
 import { courseCard } from '../ui.js';
 import { REVIEWS } from '../reviews.js';
+import { startPosters } from '../posters.js';
 
 const DEFAULT_PRICE = { material: 49, quiz: 19, mock: 49, free: 0 };
 
@@ -66,6 +67,20 @@ if (paid.length) $('#from-price').textContent = 'from ' + peso(Math.min(...paid)
 
 const free = products.find((p) => p.type === 'free');
 if (free) $('#free-cta').href = `product.html?slug=${encodeURIComponent(free.slug)}`;
+
+// ---------------------------------------------------------------------------
+// Posters: show the ones whose feature is live, then start the loop.
+// ---------------------------------------------------------------------------
+const guideOn = String(settings.content_pages_enabled || '').trim().toLowerCase() === 'on';
+for (const li of $$('[data-needs]')) {
+  const need = li.dataset.needs;
+  li.hidden = !(need === 'always' || (need === 'guide' ? guideOn : products.some((p) => p.type === need)));
+}
+if (settings.exam_date) {
+  const days = Math.ceil((new Date(settings.exam_date + 'T00:00:00+08:00') - Date.now()) / 864e5);
+  if (days > 0) $('#poster-days').textContent = `${days} day${days === 1 ? '' : 's'}`;
+}
+startPosters();
 
 const grid = $('#course-grid');
 grid.removeAttribute('aria-busy');
