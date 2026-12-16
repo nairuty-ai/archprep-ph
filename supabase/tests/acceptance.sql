@@ -683,6 +683,17 @@ begin
   perform pg_temp.check('mat. an incomplete upload is refused',
     pg_temp.try(format('select public.admin_material_finish(%L, %L)', o, v)) = 'MATERIAL_INCOMPLETE');
   perform public.admin_material_put(v, '[{"n":7,"title":"T7","html":"<p>7</p>","w":1920,"h":1080}]');
+  -- 0034: up to 30 MB of pages is accepted, more is refused
+  v2 := (public.admin_material_start(o, p, 'big.html', '', 2)->>'version')::uuid;
+  perform public.admin_material_put(v2, jsonb_build_array(jsonb_build_object('n', 1, 'html', repeat('x', 20 * 1024 * 1024), 'w', 1920, 'h', 1080)));
+  perform pg_temp.check('mat. 20 MB of pages is accepted (0034)',
+    (select count(*) = 1 from public.material_pages where version_id = v2));
+  perform pg_temp.check('mat. over 30 MB of pages is refused (0034)',
+    pg_temp.try(format('select public.admin_material_put(%L, %L)', v2,
+      jsonb_build_array(jsonb_build_object('n', 2, 'html', repeat('x', 11 * 1024 * 1024), 'w', 1920, 'h', 1080)))) = 'MATERIAL_TOO_BIG');
+  -- starting another upload drops the unfinished one, so v must be restarted
+  v := (public.admin_material_start(o, p, 'm.html', 'p{}', 7)->>'version')::uuid;
+  perform public.admin_material_put(v, (select jsonb_agg(jsonb_build_object('n', g, 'title', 'T' || g, 'html', '<p>' || g || '</p>', 'w', 1920, 'h', 1080)) from generate_series(1, 7) g));
   perform public.admin_material_finish(o, v);
   perform pg_temp.check('mat. finished upload is the current one',
     (select material_version = v and material_pages = 7 and material_path is not null from public.products where id = p));

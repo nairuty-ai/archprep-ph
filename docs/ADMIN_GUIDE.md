@@ -43,7 +43,7 @@ order students see it; the first four also appear on the home page.
 
 Open the course → **Reviewer file → Choose an HTML file**.
 
-- **One `.html` file, up to 15 MB.** PDF and PowerPoint files are not accepted;
+- **One `.html` file, up to 30 MB.** PDF and PowerPoint files are not accepted;
   convert them to HTML first.
 - **Pictures must be inside the file** (embedded as `data:` images). Links to
   outside pictures, scripts, videos and forms are removed for safety.

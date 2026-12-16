@@ -52,7 +52,7 @@ const MESSAGES = {
   PASSWORD_CHANGE_REQUIRED: 'Choose your own password first. Reload the page.',
   // Reviewer files
   MATERIAL_PAGES: 'The pages of that file could not be read. Ask Claude to check the file.',
-  MATERIAL_TOO_BIG: 'That file is too large. The limit is 15 MB. Use smaller pictures.',
+  MATERIAL_TOO_BIG: 'That file is too large. The limit is 30 MB. Use smaller pictures.',
   MATERIAL_UNSAFE: 'That file contains code that is not allowed. Ask Claude to check the file.',
   MATERIAL_INCOMPLETE: 'Some pages did not arrive. Please upload the file again.',
   MATERIAL_NOT_FOUND: 'That upload no longer exists. Please upload the file again.',

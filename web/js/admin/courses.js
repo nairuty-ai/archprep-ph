@@ -223,7 +223,7 @@ async function drawMaterial(box, c, refresh) {
   box.replaceChildren(head,
     el('p', { text: info.current ? `✓ Uploaded · ${c.material_pages} pages` : 'Not uploaded yet.' }),
     el('div', {}, choose, pick),
-    el('span', { class: 'small muted', text: 'One .html file up to 15 MB. Students must log in, read it online and cannot download it. Their name and email are added to every page, and a copyright notice comes after the first page.' }),
+    el('span', { class: 'small muted', text: 'One .html file up to 30 MB. Students must log in, read it online and cannot download it. Their name and email are added to every page, and a copyright notice comes after the first page.' }),
     field('Free pages', el('div', { class: 'adm-row' }, free, saveFree), 'How many pages people can read before buying, after they log in. The notice does not count.'),
     old.length > 0 && el('details', {}, el('summary', { text: 'Older files', style: 'cursor:pointer' }), ...old.map((v) => el('div', { class: 'adm-row', style: 'padding-top:8px' },
       el('span', { class: 'small', text: `${v.file || 'File'} · ${v.pages} pages · ${formatDate(v.created_at)}` }),

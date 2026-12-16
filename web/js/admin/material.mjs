@@ -91,7 +91,7 @@ async function measure(css, pages) {
 /** @returns {Promise<{css: string, pages: {n,title,html,notes,w,h}[]}>} */
 export async function readMaterial(file) {
   if (!/\.html?$/i.test(file.name)) throw new Error('Choose an HTML file. Its name ends in .html');
-  if (file.size > 15 * 1024 * 1024) throw new Error('That file is larger than 15 MB. Use smaller pictures.');
+  if (file.size > 30 * 1024 * 1024) throw new Error('That file is larger than 30 MB. Use smaller pictures.');
   const doc = new DOMParser().parseFromString(await file.text(), 'text/html');
   const info = slideInfo(doc);
   const fonts = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href') ?? '')
