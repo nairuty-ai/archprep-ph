@@ -157,7 +157,7 @@ supabase secrets set PAYMONGO_SECRET_KEY="sk_test_..."
 supabase secrets set PAYMONGO_WEBHOOK_SECRET="whsk_..."
 
 # Where PayMongo sends buyers back after paying
-supabase secrets set SITE_BASE_URL="https://arkiprep.com"
+supabase secrets set SITE_BASE_URL="https://your-domain"   # the live site address, no trailing slash
 
 # Supabase JWT secret (from Project Settings → API → JWT Settings → JWT Secret)
 supabase secrets set SUPABASE_JWT_SECRET="your-jwt-secret"
