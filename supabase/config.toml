@@ -57,16 +57,16 @@ otp_expiry = 600
 # ---------------------------------------------------------------------------
 # Edge Function JWT verification
 # ---------------------------------------------------------------------------
-# hitpay-webhook is the ONLY unauthenticated endpoint in the system. HitPay
-# cannot present a Supabase session token, so JWT verification is disabled for
-# this function and this function alone; it authenticates the caller with an
-# HMAC-SHA256 check over the raw body before touching the database.
+# paymongo-webhook cannot present a Supabase session token, so JWT
+# verification is off for it; it authenticates PayMongo with the HMAC-SHA256
+# Paymongo-Signature over the raw body before touching the database.
+# careers-interest is the only other public endpoint (a sign-up form).
 #
 # Every other Edge Function inherits the CLI default `verify_jwt = true` and
 # additionally derives the caller's identity from the bearer token in code
 # (_shared/auth.ts). Do not add a `verify_jwt = false` entry for any other
 # function.
-[functions.hitpay-webhook]
+[functions.paymongo-webhook]
 verify_jwt = false
 
 # All other functions inherit the default verify_jwt = true and additionally

@@ -25,14 +25,14 @@ export const REDACTED = '[redacted]';
  * `.env.example` and the longer `SMTP_USERNAME`/`SMTP_PASSWORD` spelling are
  * listed so a rename in the Supabase dashboard cannot silently un-redact a
  * credential. Names that are configuration rather than credentials
- * (`SUPABASE_URL`, `HITPAY_API_BASE_URL`, `SMTP_HOST`, `SMTP_PORT`, the sender
+ * (`SUPABASE_URL`, `SMTP_HOST`, `SMTP_PORT`, the sender
  * address) are intentionally absent: redacting a project URL would corrupt
  * legitimate response bodies such as a signed material URL.
  */
 export const SECRET_ENV_NAMES = Object.freeze([
   'SUPABASE_SERVICE_ROLE_KEY',
-  'HITPAY_API_KEY',
-  'HITPAY_WEBHOOK_SALT',
+  'PAYMONGO_SECRET_KEY',
+  'PAYMONGO_WEBHOOK_SECRET',
   'SMTP_USER',
   'SMTP_USERNAME',
   'SMTP_PASS',

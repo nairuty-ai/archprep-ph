@@ -31,7 +31,7 @@ async function route() {
   window.scrollTo(0, 0);
   try {
     const mod = await found[2]();
-    await mod.init(box, args);
+    await mod.init(box, args, { owner });
   } catch (err) {
     if (!main.contains(box)) return;
     box.replaceChildren(button('Try again', 'btn--secondary', route));

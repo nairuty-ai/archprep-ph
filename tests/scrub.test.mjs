@@ -30,8 +30,8 @@ import {
  * repository holds zero real credentials (Requirement 28.3). */
 const ENV = {
   SUPABASE_SERVICE_ROLE_KEY: 'fake-service-role-key-for-tests-only',
-  HITPAY_API_KEY: 'fake-hitpay-api-key-for-tests-only',
-  HITPAY_WEBHOOK_SALT: 'fake-webhook-salt-for-tests-only',
+  PAYMONGO_SECRET_KEY: 'sk_test_fakeKeyForTestsOnly',
+  PAYMONGO_WEBHOOK_SECRET: 'whsk_fakeWebhookSecretForTestsOnly',
   SMTP_USER: 'postmaster@mail.archprep.test',
   SMTP_PASS: 'fake-smtp-password-for-tests-only',
   // Configuration, not a credential: must survive untouched.
@@ -43,8 +43,8 @@ const SECRETS = secretValuesFrom(ENV);
 
 test('secretValuesFrom collects every credential and no configuration value', () => {
   assert.ok(SECRETS.includes(ENV.SUPABASE_SERVICE_ROLE_KEY));
-  assert.ok(SECRETS.includes(ENV.HITPAY_API_KEY));
-  assert.ok(SECRETS.includes(ENV.HITPAY_WEBHOOK_SALT));
+  assert.ok(SECRETS.includes(ENV.PAYMONGO_SECRET_KEY));
+  assert.ok(SECRETS.includes(ENV.PAYMONGO_WEBHOOK_SECRET));
   assert.ok(SECRETS.includes(ENV.SMTP_USER));
   assert.ok(SECRETS.includes(ENV.SMTP_PASS));
 
@@ -60,7 +60,7 @@ test('secretValuesFrom collects every credential and no configuration value', ()
   assert.deepEqual(lengths, [...lengths].sort((a, b) => b - a));
 
   assert.deepEqual(secretValuesFrom({}), []);
-  assert.deepEqual(secretValuesFrom({ HITPAY_API_KEY: '   ' }), []);
+  assert.deepEqual(secretValuesFrom({ PAYMONGO_SECRET_KEY: '   ' }), []);
   assert.deepEqual(secretValuesFrom(), []);
   for (const name of SECRET_ENV_NAMES) {
     assert.deepEqual(secretValuesFrom({ [name]: 'x-secret-x' }).includes('x-secret-x'), true);
@@ -68,11 +68,11 @@ test('secretValuesFrom collects every credential and no configuration value', ()
 });
 
 test('redactSecrets replaces every occurrence, including repeats and escaped forms', () => {
-  const text = `key=${ENV.HITPAY_API_KEY} retry with ${ENV.HITPAY_API_KEY}`;
+  const text = `key=${ENV.PAYMONGO_SECRET_KEY} retry with ${ENV.PAYMONGO_SECRET_KEY}`;
   const out = redactSecrets(text, SECRETS);
 
   assert.equal(out, `key=${REDACTED} retry with ${REDACTED}`);
-  assert.ok(!out.includes(ENV.HITPAY_API_KEY));
+  assert.ok(!out.includes(ENV.PAYMONGO_SECRET_KEY));
 
   // A secret that only forms once JSON escaping is applied is still caught.
   const withQuote = ['a"b\\c'];
@@ -116,11 +116,11 @@ test('scrubBody drops stack keys and scrubs nested strings and keys', () => {
   const body = {
     ok: false,
     code: 'upstream_failed',
-    message: `POST failed with key ${ENV.HITPAY_API_KEY}`,
+    message: `POST failed with key ${ENV.PAYMONGO_SECRET_KEY}`,
     stack: 'at handler (file:///src/index.ts:1:1)',
     details: {
       stackTrace: ['at a (file:///x.ts:1:1)'],
-      upstream: { salt: ENV.HITPAY_WEBHOOK_SALT, status: 502, retryable: true },
+      upstream: { salt: ENV.PAYMONGO_WEBHOOK_SECRET, status: 502, retryable: true },
     },
     [`header-${ENV.SMTP_USER}`]: 'present',
   };
@@ -146,9 +146,9 @@ test('scrubBody drops stack keys and scrubs nested strings and keys', () => {
   cyclic.self = cyclic;
   assert.equal(scrubBody(cyclic, SECRETS).self, '[circular]');
 
-  let deep = { leaf: ENV.HITPAY_API_KEY };
+  let deep = { leaf: ENV.PAYMONGO_SECRET_KEY };
   for (let i = 0; i < 20; i += 1) deep = { nested: deep };
-  assert.ok(!JSON.stringify(scrubBody(deep, SECRETS)).includes(ENV.HITPAY_API_KEY));
+  assert.ok(!JSON.stringify(scrubBody(deep, SECRETS)).includes(ENV.PAYMONGO_SECRET_KEY));
 });
 
 test('serialiseScrubbed always returns safe JSON text', () => {
@@ -177,8 +177,8 @@ test('serialiseScrubbed always returns safe JSON text', () => {
 test('no secret value survives any body shape a handler might assemble', () => {
   const arbSecretPlacement = fc.constantFrom(...Object.values({
     serviceRole: ENV.SUPABASE_SERVICE_ROLE_KEY,
-    hitpayKey: ENV.HITPAY_API_KEY,
-    salt: ENV.HITPAY_WEBHOOK_SALT,
+    paymongoKey: ENV.PAYMONGO_SECRET_KEY,
+    salt: ENV.PAYMONGO_WEBHOOK_SECRET,
     smtpUser: ENV.SMTP_USER,
     smtpPass: ENV.SMTP_PASS,
   }));

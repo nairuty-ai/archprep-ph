@@ -1,9 +1,10 @@
-/* Admin → Website: announcement, exam date, contact email, ALE guide on/off. */
+/* Admin → Website: online payment on/off (head admin), announcement, exam date,
+ * contact email, ALE guide on/off. */
 import { el, getSettings } from '../app/core.js';
 import { adminApi } from './api.js';
 import { button, clearError, field, input, run, setDirty } from './util.js';
 
-export async function init(box) {
+export async function init(box, _args, { owner = false } = {}) {
   const s = { ...(await getSettings()) };
   const simple = (title, label, hint, node, key, call, ask) => {
     let saved = node.value;
@@ -27,7 +28,30 @@ export async function init(box) {
       }), on && el('a', { class: 'btn btn--outline btn--sm', href: 'ale-guide', text: 'Open the guide ↗', attrs: { target: '_blank' } })));
   };
   drawGuide();
+
+  // Online payment (0035). Off: buy buttons say "Opening soon" and only
+  // admins can pay. A PayMongo TEST key keeps students out even when on.
+  const payBox = el('section', { class: 'card adm-stack' });
+  const drawPay = () => {
+    const on = s.payments_open === 'true';
+    payBox.replaceChildren(el('h2', { text: 'Online payment' }),
+      el('p', { text: on
+        ? 'Open. Students can buy with GCash, Maya and QR Ph.'
+        : 'Closed. Buy buttons say “Opening soon”. Admins can still test checkout from a course page link: checkout.html?product=SLUG.' }),
+      el('p', { class: 'small muted', text: 'While the PayMongo key in Supabase is a test key (sk_test_…), only admins can pay, even when this is open.' }),
+      owner
+        ? el('div', { class: 'adm-row' }, button(on ? 'Close online payment' : 'Open online payment', on ? 'btn--outline' : 'btn--primary', async (e) => {
+            if (!confirm(on ? 'Close online payment? Students will see “Opening soon” again.'
+              : 'Open online payment to every student? Make sure the live PayMongo key and webhook are set up first.')) return;
+            const v = on ? 'false' : 'true';
+            if (await run(e.currentTarget, () => adminApi.setting('payments_open', v), on ? 'Online payment closed.' : 'Online payment is open.')) { s.payments_open = v; drawPay(); }
+          }))
+        : el('p', { class: 'small', text: 'Only the head admin can change this.' }));
+  };
+  drawPay();
+
   box.replaceChildren(el('div', { class: 'adm-stack' }, el('h1', { text: 'Website' }),
+    payBox,
     simple('Announcement', 'Text in the bar at the top of every page', 'Leave it empty to show the usual “Refer & earn” line.',
       input(s.announcement_banner, { maxlength: 200 }), 'announcement_banner', (v) => adminApi.setting('announcement_banner', v)),
     simple('Next board exam', 'Exam date', 'Students’ reviewer access ends on this date. Changing it also moves access for everyone who already bought one.',

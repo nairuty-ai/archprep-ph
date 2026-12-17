@@ -90,6 +90,19 @@ On a live course, question changes apply to the next attempt a student starts.
 Changing the exam date also moves the access end date of active reviewer
 purchases.
 
+**Online payment** (head admin only) opens or closes buying on the website.
+While it is closed, buy buttons say "Opening soon" and only admins can pay,
+to test. Admins see **Admin: test checkout** under the button on a course
+page. While the PayMongo key is a test key, students cannot pay even when
+it is open; no real money moves in test mode. Setting up and going live:
+[SETUP.md Part 6](SETUP.md#part-6--paymongo-payments).
+
+Payments show up as orders. If the amount paid ever does not match the
+order, the course is not unlocked: the order gets the status `on_hold` and
+an incident is logged. The admin portal has no screen for these yet: look in
+Supabase → Table Editor → `orders` (status `on_hold`) and `payment_incidents`, then
+give access by hand if the buyer really paid.
+
 **ALE guide** edits the free guide and cheat sheet pages and turns them on or off.
 
 ## Students

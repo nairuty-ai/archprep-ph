@@ -761,3 +761,38 @@ select.input { appearance: auto; }
 .poster-btn:hover, .poster-pause:hover { border-color: var(--ink); }
 @media (max-width: 900px) { .poster { flex-basis: 60%; } }
 @media (max-width: 720px) { .posters { padding: 24px 16px 0; } .poster { flex-basis: 86%; } .poster a { min-height: 260px; padding: 22px; } }
+
+/* ---------------------------------------------------------------------------
+   Checkout (checkout.html) and payment confirmation (enrolled.html)
+   ------------------------------------------------------------------------- */
+.co-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; align-items: start; margin-top: 20px; }
+.co-summary { position: sticky; top: 24px; }
+.co-title { font-size: 16px; line-height: 1.35; }
+.co-h { font-size: 18px; font-weight: 800; }
+.co-lines { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; margin: 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 15px; }
+.co-lines dt { color: var(--text-2); }
+.co-lines dd { margin: 0; text-align: right; font-weight: 600; }
+.co-lines .co-total { font-size: 18px; font-weight: 800; color: var(--ink); padding-top: 8px; border-top: 1px solid var(--border); }
+.co-methods { display: grid; gap: 10px; }
+.co-method {
+  display: flex; gap: 12px; align-items: center; cursor: pointer;
+  border: 1.5px solid var(--border-strong); border-radius: var(--r-option); padding: 14px 16px; background: #fff;
+}
+.co-method:hover { border-color: var(--primary); }
+.co-method input { width: 18px; height: 18px; accent-color: var(--primary); flex: none; margin: 0; }
+.co-method:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); }
+.co-method:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.co-method-body { display: flex; flex-direction: column; gap: 2px; }
+.co-coupon summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+.co-secure { text-align: center; }
+.co-spinner {
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 4px solid var(--primary-soft); border-top-color: var(--primary);
+  animation: co-spin .9s linear infinite;
+}
+@keyframes co-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .co-spinner { animation-duration: 3s; } }
+@media (max-width: 860px) {
+  .co-grid { grid-template-columns: 1fr; }
+  .co-summary { position: static; order: -1; }
+}

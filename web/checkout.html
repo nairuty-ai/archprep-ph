@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Checkout — ArkiPrep</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="config.js"></script>
+</head>
+<body>
+  <div id="site-header"></div>
+  <script src="js/app/chrome.js" data-active="catalog"></script>
+
+  <main id="main">
+    <div class="wrap wrap--mid page-pad" id="checkout" aria-busy="true">
+      <p class="muted" role="status">Loading checkout…</p>
+    </div>
+  </main>
+
+  <script type="module" src="js/app/pages/checkout.js"></script>
+</body>
+</html>

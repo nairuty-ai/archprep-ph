@@ -22,7 +22,6 @@ import {
 } from './helpers/clients.mjs';
 import {
   decodeJwt,
-  hexEquals,
   mintAllTokenVariants,
   mintTokenVariant,
   TOKEN_VARIANT_KINDS,
@@ -36,14 +35,11 @@ import {
   arbQuiz,
   arbSubmission,
   arbTokenVariant,
-  arbWebhookDelivery,
-  hitpaySignature,
   OPTION_KEYS,
   OUT_OF_OPTIONS_KEYS,
   PRODUCT_TYPES,
   QUERY_ROUTES,
   REFERRAL_STATUSES,
-  WEBHOOK_OUTCOMES,
 } from './generators.mjs';
 
 const SAMPLES = 40;
@@ -203,50 +199,6 @@ test('arbTokenVariant mints every rejectable token shape', () => {
   const a = mintTokenVariant('valid');
   const b = mintTokenVariant('valid');
   assert.notEqual(decodeJwt(a.token).payload.sub, decodeJwt(b.token).payload.sub);
-});
-
-test('arbWebhookDelivery builds signable payloads with amounts around the stored value', () => {
-  const salt = 'local-test-salt';
-  const deliveries = fc.sample(arbWebhookDelivery, 150);
-  const outcomes = new Set(deliveries.map((delivery) => delivery.outcome));
-  for (const outcome of WEBHOOK_OUTCOMES) {
-    assert.ok(outcomes.has(outcome), `expected the ${outcome} outcome in a sample of 150`);
-  }
-
-  const schedules = new Set(deliveries.map((delivery) => delivery.schedule));
-  assert.ok(schedules.has('sequential') && schedules.has('overlapping'));
-
-  let sawExactAmount = false;
-  let sawOneCentavoOff = false;
-  let sawValidSignature = false;
-  let sawInvalidSignature = false;
-
-  for (const delivery of deliveries) {
-    const built = delivery.build({ paymentId: 'pay_123', storedAmount: 499, salt });
-    assert.equal(built.raw, JSON.stringify(built.body));
-    assert.equal(built.body.amount, built.reportedAmount.toFixed(2));
-    assert.equal(built.reportedAmount, Math.round((499 + delivery.amountDelta) * 100) / 100);
-    assert.equal(built.paymentId, delivery.paymentIdKnown ? 'pay_123' : delivery.unknownPaymentId);
-
-    if (delivery.amountDelta === 0) sawExactAmount = true;
-    if (Math.abs(delivery.amountDelta) === 0.01) sawOneCentavoOff = true;
-
-    if (delivery.signature === 'valid') {
-      sawValidSignature = true;
-      assert.ok(hexEquals(built.headers['Hitpay-Signature'], hitpaySignature(built.raw, salt)));
-    } else {
-      sawInvalidSignature = true;
-      const supplied = built.headers['Hitpay-Signature'];
-      assert.ok(
-        supplied === undefined || !hexEquals(supplied, hitpaySignature(built.raw, salt)),
-        `signature variant ${delivery.signature} must not verify`,
-      );
-    }
-  }
-
-  assert.ok(sawExactAmount, 'exact-amount deliveries occur');
-  assert.ok(sawOneCentavoOff, 'one-centavo deltas occur');
-  assert.ok(sawValidSignature && sawInvalidSignature, 'both signed and unsigned deliveries occur');
 });
 
 test('arbLedger produces rows across all three statuses with two-decimal amounts', () => {

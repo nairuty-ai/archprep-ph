@@ -5,7 +5,7 @@
 
 import {
   el, $, peso, formatDate, param, accessLine, thumb, TYPE_LABEL, SUBJECT_LABEL,
-  getProduct, getProductQuizzes, getCatalog, getOwned, getLatestEnrollment, pageReady, callFn, setBusy, toast,
+  getProduct, getProductQuizzes, getCatalog, getOwned, getLatestEnrollment, pageReady, paymentsOpen, supabase, callFn, setBusy, toast,
 } from '../core.js';
 import { mountShell, goToLogin } from '../shell.js';
 import { stateCard } from '../ui.js';
@@ -151,7 +151,7 @@ async function render(product) {
         const q = await callFn('coupon?action=check', { product: product.id, code: value });
         msg.replaceChildren(q.total_php === 0 ? freeOffer(q, value) : el('div', { class: 'banner banner--success' },
           el('strong', { text: `${peso(q.total_php)} instead of ${peso(q.price_php)}` }),
-          el('div', { text: 'Enter this code again when you pay. Online payment opens soon.' })));
+          el('div', { text: paymentsOpen(settings) ? 'Enter this code at checkout.' : 'Enter this code again when you pay. Online payment opens soon.' })));
       } catch (err) { fail(err); } finally { setBusy(apply, false); }
     });
 
@@ -183,8 +183,16 @@ async function render(product) {
     if (s.banner) body.append(el('div', { class: `banner banner--${s.banner[0]}`, style: 'font-weight:700', text: s.banner[1] }));
     if (s.price) body.append(el('div', { class: 'price', text: peso(product.price_php) }));
     if (s.access) body.append(el('div', { style: 'font-size:14px;font-weight:700;line-height:1.45', text: s.access }));
-    if (s.primary && !pageReady(s.primary[1])) {
+    if (s.primary && !pageReady(s.primary[1], settings)) {
       body.append(el('button', { class: 'btn btn--primary btn--block', text: 'Opening soon', attrs: { type: 'button', disabled: true } }));
+      // Admins may test checkout before it opens (create-payment checks again).
+      if (user && /^checkout/.test(s.primary[1])) {
+        const slot = el('div');
+        body.append(slot);
+        supabase.rpc('am_i_admin').then(({ data }) => {
+          if (data === true) slot.replaceChildren(el('a', { class: 'btn btn--secondary btn--block', href: s.primary[1], text: 'Admin: test checkout' }));
+        }, () => {});
+      }
     } else if (s.primary) {
       const a = el('a', { class: 'btn btn--primary btn--block', href: s.primary[1], text: s.primary[0] });
       a.addEventListener('click', gated(s.primary[1]));
@@ -205,7 +213,7 @@ async function render(product) {
     }
     body.append(
       el('p', { class: 'small muted', style: 'text-align:center;line-height:1.45' },
-        'GCash · Maya · QR Ph · Bank deposit', el('br'), 'All sales final · view online only, no downloads'),
+        'GCash · Maya · QR Ph', el('br'), 'All sales final · view online only, no downloads'),
       el('div', { class: 'stack gap-6', style: 'font-size:14px;border-top:1px solid var(--border);padding-top:12px' },
         el('strong', { style: 'font-size:15px', text: 'This course includes' }),
         ...facts().map((f) => el('span', { text: '• ' + f }))),
@@ -264,7 +272,7 @@ async function render(product) {
 
   // Phones: sticky bottom price + primary action (Mobile M3).
   const s = buyState();
-  if (s.primary && pageReady(s.primary[1])) {
+  if (s.primary && pageReady(s.primary[1], settings)) {
     document.body.classList.add('has-mobile-buy');
     const bar = el('div', { class: 'mobile-buy' },
       el('div', { class: 'stack' },

@@ -69,10 +69,12 @@ export function param(name) {
   return new URLSearchParams(location.search).get(name);
 }
 
-// Student pages that exist. Until one does, its buttons say "Opening soon"
-// instead of leading to a missing page.
-const READY = { checkout: false };
-export const pageReady = (href) => READY[/^[a-z]+(?=\.html)/.exec(href)?.[0]] ?? true;
+// Buy buttons lead to checkout only once the head admin has opened online
+// payment (settings.payments_open, 0035); until then they say "Opening soon".
+// The server enforces the same rule (payment_gate), so this is only display.
+export const paymentsOpen = (settings) => settings?.payments_open === 'true';
+export const pageReady = (href, settings) =>
+  /^checkout(?=\.html)/.test(href) ? paymentsOpen(settings) : true;
 
 // ---------------------------------------------------------------------------
 // Product vocabulary (BACKEND_RULES.md §1)

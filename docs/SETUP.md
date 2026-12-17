@@ -1,6 +1,6 @@
 # SETUP.md — ArkiPrep v2 Deployment Guide
 
-Complete first-time setup: Supabase database, Edge Functions, HitPay payments, and Cloudflare Workers.
+Complete first-time setup: Supabase database, Edge Functions, PayMongo payments, and Cloudflare Workers.
 Follow every step in order. You can stop and come back anytime.
 
 **Owner accounts bootstrapped as admins:**
@@ -18,7 +18,7 @@ Follow every step in order. You can stop and come back anytime.
 | Backend functions | Supabase Edge Functions (Deno) | Free |
 | File storage | Supabase Storage | Free (1 GB) |
 | Website hosting | Cloudflare Workers (static assets) | Free |
-| Payments | HitPay | 0% fee (GCash) |
+| Payments | PayMongo (GCash, Maya, QR Ph) | Fee per payment (see PayMongo pricing) |
 
 ---
 
@@ -150,11 +150,14 @@ Run each of these (replace the placeholder values):
 # Your Supabase service-role key (from Part 1.2)
 supabase secrets set SUPABASE_SERVICE_ROLE_KEY="eyJhbGci..."
 
-# HitPay API key (from your HitPay dashboard → API Keys)
-supabase secrets set HITPAY_API_KEY="your-hitpay-api-key"
+# PayMongo secret key (PayMongo dashboard → Developers → API Keys), see Part 6
+supabase secrets set PAYMONGO_SECRET_KEY="sk_test_..."
 
-# HitPay webhook salt (from HitPay dashboard → Payment Buttons → Webhook)
-supabase secrets set HITPAY_WEBHOOK_SALT="your-hitpay-webhook-salt"
+# PayMongo webhook secret (shown when you create the webhook in Part 6.3)
+supabase secrets set PAYMONGO_WEBHOOK_SECRET="whsk_..."
+
+# Where PayMongo sends buyers back after paying
+supabase secrets set SITE_BASE_URL="https://arkiprep.com"
 
 # Supabase JWT secret (from Project Settings → API → JWT Settings → JWT Secret)
 supabase secrets set SUPABASE_JWT_SECRET="your-jwt-secret"
@@ -173,52 +176,94 @@ This deploys all functions defined in `supabase/functions/` at once.
 It reads the JWT settings from `supabase/config.toml` automatically.
 
 Verify deployment: in your Supabase dashboard, go to **Edge Functions** — you should
-see 15 functions listed, all with a green "Active" status.
+see 24 functions listed, all with a green "Active" status.
 
 ---
 
-## Part 6 — HitPay setup
+## Part 6 — PayMongo payments
 
-### 6.1 Create a HitPay account
+Buyers pay on PayMongo's own page with **GCash, Maya or QR Ph**. The website
+never sees their wallet or card details. A course unlocks only when PayMongo's
+signed webhook says the payment is paid; coming back to the site unlocks
+nothing by itself.
 
-1. Go to [hitpay.com](https://hitpay.com) and sign up for a business account.
-2. Complete KYC verification (required for live payments).
-3. Enable **GCash** and **QR Ph** as payment methods.
+How it fits together:
 
-### 6.2 Sandbox testing (before going live)
+- `create-payment` (Edge Function) creates the order in the database, then a
+  PayMongo checkout session for exactly that total and that one method.
+- `paymongo-webhook` (Edge Function) checks the `Paymongo-Signature`, records
+  the event once (`claim_payment_event`, migration 0035), then unlocks the
+  course (`apply_payment_paid`). A payment that does not match the order total
+  is put **on hold** (status `on_hold`, plus a row in `payment_incidents`) instead of
+  unlocking.
+- `enrolled.html` waits for the webhook and then says "You're in!".
 
-HitPay provides a sandbox environment at [dashboard.sandbox.hit-pay.com](https://dashboard.sandbox.hit-pay.com).
-Use sandbox keys while testing — no real money moves.
+### 6.1 Keys
 
-Update your secrets to sandbox values:
+PayMongo dashboard → **Developers → API Keys**. There are two pairs:
+
+| Key | Starts with | Use |
+|---|---|---|
+| Test secret key | `sk_test_` | Testing. No real money moves. |
+| Live secret key | `sk_live_` | Real payments. Only after PayMongo approves the business. |
+
+Only the **secret** key is used (on the server). The public key is not needed.
+Never put a secret key in `web/`, in git, or in a chat.
+
+### 6.2 Test mode
+
+Put the test key in Supabase (Edge Functions → Secrets, or the CLI):
+
 ```bash
-supabase secrets set HITPAY_API_KEY="sandbox-key-here"
-supabase secrets set HITPAY_SALT="sandbox-salt-here"
+supabase secrets set PAYMONGO_SECRET_KEY="sk_test_..."
+supabase functions deploy create-payment paymongo-webhook
 ```
 
-Also update `supabase/functions/_shared/hitpay.ts` — the `HITPAY_BASE` constant:
-- Sandbox: `https://api.sandbox.hit-pay.com/v1`
-- Live:    `https://api.hit-pay.com/v1`
+While a **test** key is installed, only admins (people under Admin → Admins)
+can start a payment, whatever the website switch says. That matters because
+on PayMongo's test page anybody could press "Authorize" and get a course
+without paying.
 
-### 6.3 Configure the webhook
+To test, log in with an admin account, open a paid course and press
+**Admin: test checkout** (or go to `checkout.html?product=SLUG`). On
+PayMongo's page:
 
-In your HitPay dashboard → **Settings → Payment Buttons / API → Webhook**:
+- GCash / Maya: a test page opens. **Authorize** = paid, **Fail** = failed.
+- QR Ph: in test mode PayMongo shows a **real** QR code. **Do not scan it.**
+  Test GCash or Maya instead.
 
-- **Webhook URL**: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/hitpay-webhook`
-- **Copy the salt** shown — you already set it as `HITPAY_SALT` above.
+### 6.3 Webhook
 
-### 6.4 Switch to live keys
+PayMongo dashboard → **Developers → Webhooks → Create webhook**:
 
-When ready to accept real payments:
+- **URL**: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/paymongo-webhook`
+- **Event**: `checkout_session.payment.paid`
 
-1. Get your live API key from the HitPay live dashboard.
-2. Update secrets:
+Copy the webhook's secret (`whsk_...`) into Supabase:
+
+```bash
+supabase secrets set PAYMONGO_WEBHOOK_SECRET="whsk_..."
+```
+
+Test and live mode have **separate** webhooks with separate secrets. When you
+go live, create the webhook again in live mode and set its secret.
+
+### 6.4 Going live
+
+1. Wait until PayMongo approves the business account.
+2. In live mode, create the webhook again (6.3) and copy its new secret.
+3. Set the live secrets and redeploy:
    ```bash
-   supabase secrets set HITPAY_API_KEY="live-key"
-   supabase secrets set HITPAY_WEBHOOK_SALT="live-salt"
+   supabase secrets set PAYMONGO_SECRET_KEY="sk_live_..."
+   supabase secrets set PAYMONGO_WEBHOOK_SECRET="whsk_..."   # the live one
+   supabase functions deploy create-payment paymongo-webhook
    ```
-3. Update `HITPAY_BASE` in `hitpay.ts` to the live URL.
-4. Re-deploy: `supabase functions deploy hitpay-webhook create-payment`
+4. As head admin, buy one cheap course yourself with real money and check it
+   unlocks.
+5. Admin → **Website → Online payment → Open online payment**. Buy buttons on
+   the site switch from "Opening soon" to "Buy now".
+
+To stop sales at any time, press **Close online payment**.
 
 ---
 
@@ -271,13 +316,13 @@ Work through this after everything is deployed:
 - [ ] **Sign in** at your live URL — you should receive a 6-digit OTP email
 - [ ] **Admin access** — sign in as `rehinaneel@gmail.com`, visit `/admin.html` — you should see the admin portal
 - [ ] **Create a product** — in admin portal → Products → add one test product, set price, upload a thumbnail, publish it
-- [ ] **Test checkout** — in sandbox mode, go through the full buy flow: catalog → product → pay (HitPay sandbox) → enrolled.html → My Learning
-- [ ] **Verify webhook** — check admin portal → Incidents for any webhook failures; verify the order appears as paid
+- [ ] **Test checkout** — with the PayMongo test key, as an admin: product → Admin: test checkout → GCash → Authorize → "You're in!" → My Learning
+- [ ] **Verify webhook** — PayMongo → Developers → Webhooks shows the delivery with status 200; Supabase `orders` shows the order as `paid`
 - [ ] **Verify enrollment** — the test product should appear in My Learning immediately after payment
 - [ ] **Test quiz** (if you have a quiz product) — take a quiz, submit, verify score + explanations appear
 - [ ] **Test material download** — open a material from My Learning, verify the signed URL works
 - [ ] **Test referral** — visit `/?ref=TESTCODE`, sign in, buy something, check that a referral row appears
-- [ ] **Switch to live HitPay keys** when all tests pass
+- [ ] **Go live** (Part 6.4) when all tests pass
 
 ---
 
@@ -301,9 +346,15 @@ See [ADMIN_GUIDE.md](ADMIN_GUIDE.md) for:
 → The JWT secret in secrets may not match the project's JWT secret. Re-run:
 `supabase secrets set SUPABASE_JWT_SECRET="..."` and redeploy.
 
-**Webhook returns 400 / HMAC mismatch**
-→ Verify `HITPAY_SALT` matches exactly what HitPay shows in the dashboard.
-Whitespace counts — copy-paste carefully.
+**Payment made but the course did not unlock**
+→ PayMongo dashboard → Developers → Webhooks → open the webhook and look at its
+deliveries. A 401 means `PAYMONGO_WEBHOOK_SECRET` does not match that webhook
+(test and live webhooks have different secrets). A 500 is retried by PayMongo;
+look at the Edge Function logs. Orders whose amount did not match are in
+Supabase → Table Editor → `orders` with status `on_hold`.
+
+**"Online payment is still being tested" for a student**
+→ The installed key is `sk_test_`. Students can only pay with a live key.
 
 **Products not showing on catalog**
 → Make sure the product is set to `published = true` in the admin portal.

@@ -836,6 +836,116 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- PayMongo webhook claim (0035) and the full checkout flow it drives
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  v_p   uuid;
+  v_o   jsonb;
+  v_id  uuid;
+  c     jsonb;
+  r     jsonb;
+begin
+  insert into public.products (slug, type, subject, title, price_php, status, access_mode, attempts_per_purchase)
+  values ('t-paymongo', 'quiz', 'A', 'PayMongo Pack', 49, 'published', 'attempts', 2) returning id into v_p;
+
+  -- create-payment: order, then the checkout session id is attached
+  v_o := public.create_order('10000000-0000-0000-0000-000000000003', v_p, 'maya', null, null, true);
+  v_id := (v_o->>'order_id')::uuid;
+  perform pg_temp.check('pm. a maya order starts as created at the full price',
+    v_o->>'status' = 'created' and (v_o->>'total_php')::int = 49, v_o::text);
+  perform pg_temp.check('pm. attach_checkout accepts a created order',
+    public.attach_checkout(v_id, 'cs_pm_1', 'https://checkout.paymongo.com/x'));
+  perform pg_temp.check('pm. attach_checkout -> awaiting_payment',
+    (select status = 'awaiting_payment' and provider_ref = 'cs_pm_1' from public.orders where id = v_id));
+
+  -- the webhook finds the order by session id, even with junk metadata
+  c := public.claim_payment_event('evt_pm_1', 'checkout_session.payment.paid', '{"a":1}', 'cs_pm_1', null);
+  perform pg_temp.check('pm. first delivery is claimed, order found by session id',
+    (c->>'claim')::boolean and (c->>'order_id')::uuid = v_id, c::text);
+  -- the first delivery died before finishing: the retry must get through
+  c := public.claim_payment_event('evt_pm_1', 'checkout_session.payment.paid', '{"a":1}', 'cs_pm_1', null);
+  perform pg_temp.check('pm. an unfinished event is claimed again on retry', (c->>'claim')::boolean, c::text);
+
+  r := public.apply_payment_paid((c->>'order_id')::uuid, 49, 'PHP', 'pay_pm_1', '{}');
+  perform public.finish_payment_event('evt_pm_1', r->>'outcome');
+  perform pg_temp.check('pm. paid event fulfils the order',
+    r->>'outcome' = 'fulfilled'
+    and (select status = 'paid' and provider_payment_id = 'pay_pm_1' from public.orders where id = v_id), r::text);
+  perform pg_temp.check('pm. the buyer is enrolled once, with the pack''s attempts',
+    (select count(*) = 1 and min(attempts_allowed) = 2 from public.enrollments
+      where order_id = v_id and status = 'active'));
+
+  c := public.claim_payment_event('evt_pm_1', 'checkout_session.payment.paid', '{"a":1}', 'cs_pm_1', null);
+  perform pg_temp.check('pm. a finished event is not claimed again', not (c->>'claim')::boolean, c::text);
+  perform pg_temp.check('pm. the event is stored once with its outcome',
+    (select count(*) = 1 and min(outcome) = 'fulfilled' from public.payment_events where provider_event_id = 'evt_pm_1'));
+
+  -- buying it again while owned is refused before PayMongo is called
+  perform pg_temp.check('pm. a second purchase while owned -> ALREADY_OWNED',
+    pg_temp.try(format('select public.create_order(%L, %L, ''gcash'', null, null, true)',
+      '10000000-0000-0000-0000-000000000003', v_p)) = 'ALREADY_OWNED');
+
+  -- unknown session and order: stored without an order, never a crash
+  c := public.claim_payment_event('evt_pm_2', 'checkout_session.payment.paid', '{}', 'cs_nobody', gen_random_uuid());
+  perform pg_temp.check('pm. unknown session/order is claimed with no order',
+    (c->>'claim')::boolean and c->>'order_id' is null, c::text);
+  r := public.apply_payment_paid(null, 49, 'PHP', 'pay_pm_2', '{}');
+  perform pg_temp.check('pm. paying an unknown order opens an incident', r->>'outcome' = 'unmatched', r::text);
+
+  -- metadata order id is the fallback when the session id is missing
+  v_o := public.create_order('10000000-0000-0000-0000-000000000002', v_p, 'qrph', null, null, true);
+  c := public.claim_payment_event('evt_pm_3', 'checkout_session.payment.paid', '{}', null, (v_o->>'order_id')::uuid);
+  perform pg_temp.check('pm. order found from metadata when no session id',
+    (c->>'order_id')::uuid = (v_o->>'order_id')::uuid, c::text);
+  r := public.apply_payment_paid((c->>'order_id')::uuid, 4.90, 'PHP', 'pay_pm_3', '{}');
+  perform pg_temp.check('pm. a short payment is held, not fulfilled',
+    r->>'outcome' = 'amount_mismatch'
+    and (select status = 'on_hold' from public.orders where id = (v_o->>'order_id')::uuid), r::text);
+
+  perform pg_temp.check('pm. an empty event id is refused',
+    pg_temp.try('select public.claim_payment_event('''', ''x'', ''{}'', null, null)') = 'EVENT_ID_REQUIRED');
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Opening online payment (0035): payments_open + payment_gate
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  o uuid := '10000000-0000-0000-0000-000000000009';  -- head admin
+  s uuid := '10000000-0000-0000-0000-000000000003';  -- student
+  g text := 'select public.payment_gate(%L, %L)';
+begin
+  perform pg_temp.check('gate. payments_open is seeded closed and display-safe',
+    (select value = 'false' and display_safe from public.settings where key = 'payments_open'));
+  perform pg_temp.check('gate. closed: a student is refused, the head admin may test',
+    pg_temp.try(format(g, s, false)) = 'PAYMENTS_CLOSED' and pg_temp.try(format(g, o, false)) = 'OK');
+  perform pg_temp.check('gate. a test key keeps students out, admins in',
+    pg_temp.try(format(g, s, true)) = 'PAYMENTS_TEST_ONLY' and pg_temp.try(format(g, o, true)) = 'OK');
+
+  perform public.admin_team_prepare(o, 'ben@test.ph', true);
+  perform public.admin_team_activate(o, 'ben@test.ph');
+  perform pg_temp.check('gate. only the head admin may open payment',
+    pg_temp.try(format('select public.admin_site_setting(%L, ''payments_open'', ''true'')', '10000000-0000-0000-0000-000000000002')) = 'OWNER_ONLY');
+  perform public.admin_team_remove(o, 'ben@test.ph');
+  perform pg_temp.check('gate. payments_open takes only true or false',
+    pg_temp.try(format('select public.admin_site_setting(%L, ''payments_open'', ''yes'')', o)) = 'SETTING_INVALID');
+
+  perform public.admin_site_setting(o, 'payments_open', 'true');
+  perform pg_temp.check('gate. opened: a student may pay with a live key, still not with a test key',
+    pg_temp.try(format(g, s, false)) = 'OK' and pg_temp.try(format(g, s, true)) = 'PAYMENTS_TEST_ONLY');
+  perform pg_temp.check('gate. opening payment is audited',
+    exists (select 1 from public.audit_log where area = 'settings' and action = 'setting_changed'
+            and target = 'payments_open'));
+  perform public.admin_site_setting(o, 'payments_open', 'false');
+  perform pg_temp.check('gate. the other site settings still save',
+    pg_temp.try(format('select public.admin_site_setting(%L, ''announcement_banner'', ''Hi'')', o)) = 'OK');
+  perform pg_temp.check('gate. clients cannot call the gate',
+    not has_function_privilege('authenticated', 'public.payment_gate(uuid,boolean)', 'execute')
+    and not has_function_privilege('anon', 'public.payment_gate(uuid,boolean)', 'execute'));
+end $$;
+
+-- ---------------------------------------------------------------------------
 select n, case when ok then 'PASS' else 'FAIL' end as result, name, detail from t_results order by n;
 do $$
 declare v_fail int;

@@ -2,9 +2,10 @@
   "name": "archprep-ph-platform-v2",
   "version": "2.0.0",
   "private": true,
-  "description": "ArchPrep PH — static front end plus Supabase backend. Tooling for tests only; the site itself has no build step.",
+  "description": "ArkiPrep \u2014 static front end plus Supabase backend. Tooling for tests only; the site itself has no build step.",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "test:edge": "npx -y deno@2 run -A tests/edge/payments.deno.ts"
   },
   "devDependencies": {
     "fast-check": "4.10.2"
