@@ -5,3 +5,5 @@
 /quizzes.html     /catalog      301
 /thank-you        /my-learning  301
 /thank-you.html   /my-learning  301
+/quiz             /my-learning  301
+/quiz.html        /my-learning  301

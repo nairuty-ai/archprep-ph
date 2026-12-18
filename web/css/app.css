@@ -819,3 +819,18 @@ select.input { appearance: auto; }
   .ml-score { flex-wrap: wrap; gap: 4px 12px; }
   .ml-score > :last-child { width: 100%; }
 }
+
+/* ---- Account & orders, Refer & earn ------------------------------------ */
+.acc-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.acc-status--ok { background: var(--success-bg); color: var(--success-text); }
+.acc-status--warn { background: var(--warn-bg); color: var(--warn-text); }
+.acc-status--muted { background: var(--surface-3); color: var(--text-2); }
+.earn-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.earn-stats > div { display: flex; flex-direction: column; gap: 4px; }
+.earn-stats strong { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
+.earn-bar { height: 10px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.earn-bar > span { display: block; height: 100%; background: var(--primary); border-radius: inherit; }
+@media (max-width: 760px) {
+  .acc-fields { grid-template-columns: 1fr; }
+  .earn-stats strong { font-size: 20px; }
+}
